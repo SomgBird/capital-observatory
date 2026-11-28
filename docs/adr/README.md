@@ -20,5 +20,6 @@
 | [0002](0002-exact-storage-and-opening-balances.md) | частично accepted (Q2) | SQLite/Decimal подтверждены; ledger и opening balances требуют Q3/Q4/Q6 |
 | [0003](0003-central-market-refresh.md) | proposed | Реализация общего coordinator и нового контракта адаптера |
 | [0004](0004-catalog-identity-and-import.md) | accepted для MD-01 | UUID, листинги, namespace mapping, схема v1 и безопасный перенос справочника |
+| [0005](0005-local-market-storage.md) | accepted для MD-02 | Миграция v1→v2, latest по полям, daily/FX с ревизиями, источники, локальный cache import |
 
 Статус proposed не означает одобрение владельцем. Обязательная политика MARKET_DATA действует независимо от согласования деталей реализации.

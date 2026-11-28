@@ -4,6 +4,7 @@ No prices, holdings, financial calculations or provider calls belong here.
 """
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
+from datetime import datetime, UTC
 from decimal import Decimal, InvalidOperation
 import hashlib
 import json
@@ -11,6 +12,8 @@ from pathlib import Path
 import re
 import sqlite3
 from uuid import UUID, uuid4
+
+from capital_observatory.migrations import SCHEMA_V2, SCHEMA_VERSION, V1_COLUMNS, V2_COLUMNS
 
 
 class CatalogError(ValueError):
@@ -157,11 +160,10 @@ class Catalog:
                             raise CatalogError("Неизвестная непустая БД; автоматическая миграция запрещена")
                         for statement in SCHEMA:
                             self.db.execute(statement)
-                        self.db.execute("PRAGMA user_version = 1")
-            elif version != 1:
+                        self._apply_market_schema()
+            elif version not in (1, SCHEMA_VERSION):
                 raise CatalogError(f"Неподдерживаемая версия схемы: {version}")
-            if self.db.execute("PRAGMA user_version").fetchone()[0] != 1:
-                raise CatalogError("Не удалось открыть схему каталога")
+            self._check_schema()
         except Exception:
             self.close()
             raise
@@ -174,6 +176,48 @@ class Catalog:
 
     def close(self):
         self.db.close()
+
+    @property
+    def schema_version(self):
+        return self.db.execute("PRAGMA user_version").fetchone()[0]
+
+    def _check_schema(self):
+        if self.schema_version not in (1, SCHEMA_VERSION):
+            raise CatalogError("Неподдерживаемая версия схемы")
+        columns = dict(V1_COLUMNS)
+        if self.schema_version == SCHEMA_VERSION:
+            columns.update(V2_COLUMNS)
+        for table, expected in columns.items():
+            actual = [row[1] for row in self.db.execute(f"PRAGMA table_info({table})")]
+            if actual != expected.split():
+                raise CatalogError(f"Неподдерживаемая структура таблицы {table}; БД не изменена")
+
+    def _apply_market_schema(self):
+        for statement in SCHEMA_V2:
+            self.db.execute(statement)
+        self.db.execute("INSERT INTO schema_migration VALUES (2, ?, ?)",
+                        ("local market storage", datetime.now(UTC).isoformat(timespec="microseconds")))
+        self.db.execute("PRAGMA user_version = 2")
+
+    def migrate(self):
+        """Explicit additive v1→v2 upgrade with a restorable pre-upgrade backup."""
+        if self.schema_version == SCHEMA_VERSION:
+            return None
+        if self.schema_version != 1:
+            raise CatalogError("Неподдерживаемая версия для миграции")
+        self._check_schema()
+        backup = self.backup()
+        with Catalog(backup) as prior:
+            backed_up_catalog = prior._version()
+        with self.transaction():
+            # Another process may have completed the migration while we backed up.
+            if self.schema_version == 1:
+                self._check_schema()
+                if self._version() != backed_up_catalog:
+                    raise CatalogError("Каталог изменился после резервной копии; повторите миграцию")
+                self._apply_market_schema()
+            self._check_schema()
+        return backup
 
     @contextmanager
     def transaction(self, *, write=True):

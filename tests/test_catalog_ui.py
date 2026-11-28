@@ -12,6 +12,8 @@ from PySide6.QtWidgets import QApplication
 from capital_observatory.catalog import Catalog
 from capital_observatory.ui import CatalogWindow
 from capital_observatory.__main__ import main
+from capital_observatory.market_data import MarketStore
+from tests.test_market_data import create_v1
 
 
 class CatalogUiTests(unittest.TestCase):
@@ -79,3 +81,36 @@ class CatalogUiTests(unittest.TestCase):
             self.assertEqual(main(["--db", str(path)]), 0)
         with Catalog(path) as reopened:
             self.assertEqual(reopened.instruments(), ())
+
+    def test_market_preview_apply_dates_missing_and_error(self):
+        fixture = Path(__file__).parent / "fixtures/market_legacy.json"
+        self.window.load_preview(fixture)
+        self.window.apply_preview()
+        self.window.load_market_preview(fixture)
+        self.assertIsNone(self.window.preview)
+        self.assertTrue(self.window.apply_button.isEnabled())
+        self.assertEqual(MarketStore(self.catalog).latest(), ())
+        self.window.apply_preview()
+        self.assertEqual(self.window.tabs.currentWidget(), self.window.market_table)
+        self.assertGreater(self.window.market_table.rowCount(), 0)
+        self.assertEqual(self.window.daily_table.rowCount(), 0)
+        self.assertEqual(self.window.fx_table.rowCount(), 2)
+        self.assertIn("синхронизация ещё не подключена", self.window.footer.text())
+        for row in range(self.window.market_table.rowCount()):
+            self.assertEqual(self.window.market_table.item(row, 5).text(), "неизвестно")
+        self.window.load_market_preview(self.root / "missing.json")
+        self.assertFalse(self.window.apply_button.isEnabled())
+        self.assertIsNone(self.window.market_preview)
+        self.assertIn("не выполнен", self.window.preview_status.text())
+
+    def test_v1_opens_readably_without_hidden_upgrade(self):
+        path = self.root / "v1.sqlite3"
+        create_v1(path)
+        with Catalog(path) as legacy:
+            window = CatalogWindow(legacy, settings=self.settings)
+            try:
+                self.assertFalse(window.market_import_button.isEnabled())
+                self.assertIn("migrate --apply", window.footer.text())
+                self.assertEqual(legacy.schema_version, 1)
+            finally:
+                window.close()

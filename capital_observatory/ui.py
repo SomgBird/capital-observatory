@@ -1,6 +1,7 @@
 """Qt catalogue slice. Reads local SQLite; imports only an explicitly chosen file."""
 import sqlite3
 import os
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt
@@ -8,10 +9,12 @@ from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QComboBox, QFileDialog, QHBoxLayout,
     QHeaderView, QLabel, QLineEdit, QMainWindow, QPushButton,
-    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from capital_observatory.catalog import CatalogError
+from capital_observatory.legacy_market import preview_legacy_market, apply_legacy_market
+from capital_observatory.market_data import MarketStore
 
 
 THEMES = {
@@ -20,6 +23,18 @@ THEMES = {
     "Graphite": dict(background="#191F21", surface="#20282A", text="#E4E5DC",
                      muted="#9CA6A4", border="#3D4848", accent="#D5AA75", focus="#8FA9C2"),
 }
+
+FIELD_NAMES = {"price": "Цена", "accrued_interest": "НКД", "face_value": "Номинал",
+               "yield_pct": "Доходность", "turnover": "Оборот", "lot_size": "Размер лота"}
+UNIT_NAMES = {"unknown": "единица неизвестна", "percent_of_face": "% номинала",
+              "percent_per_year": "% годовых", "currency_per_security": "за бумагу",
+              "currency_amount": "сумма", "securities_per_lot": "бумаг/лот"}
+QUALITY_NAMES = {"verified": "проверено", "legacy_unverified": "legacy: не проверено", "incomplete": "неполно"}
+
+
+def local_time(value):
+    # Display convention for this local release; storage always keeps UTC.
+    return value.astimezone(timezone(timedelta(hours=3))).strftime("%d.%m.%Y %H:%M:%S МСК") if value else "неизвестно"
 
 
 def configure_fonts():
@@ -61,9 +76,9 @@ class CatalogWindow(QMainWindow):
     def __init__(self, catalog, *, settings=None):
         super().__init__()
         configure_fonts()
-        self.catalog, self.preview = catalog, None
+        self.catalog, self.preview, self.market_preview = catalog, None, None
         self.settings = settings if settings is not None else QSettings("CapitalObservatory", "Catalog")
-        self.setWindowTitle("Capital Observatory · Справочник инструментов")
+        self.setWindowTitle("Capital Observatory · Инструменты и рыночные данные")
         self.resize(1280, 820)
         self.setMinimumSize(720, 560)
         content = QWidget()
@@ -71,7 +86,7 @@ class CatalogWindow(QMainWindow):
         layout = QVBoxLayout(content)
         layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(12)
-        title = QLabel("Справочник инструментов")
+        title = QLabel("Инструменты и рыночные данные")
         title.setObjectName("title")
         title.setWordWrap(True)
         layout.addWidget(title)
@@ -87,6 +102,9 @@ class CatalogWindow(QMainWindow):
         self.import_button = QPushButton("Предпросмотр импорта JSON…")
         self.import_button.clicked.connect(self.choose_file)
         header.addWidget(self.import_button)
+        self.market_import_button = QPushButton("Предпросмотр рыночного кэша…")
+        self.market_import_button.clicked.connect(self.choose_market_file)
+        header.addWidget(self.market_import_button)
         layout.addLayout(header)
         note = QLabel("Общий каталог для всех портфелей · локальная БД · сетевых запросов нет")
         note.setObjectName("muted")
@@ -103,7 +121,23 @@ class CatalogWindow(QMainWindow):
         self.table.setColumnWidth(0, 260)
         self.table.setColumnWidth(3, 300)
         self.table.setAccessibleName("Общий справочник инструментов")
-        layout.addWidget(self.table, 2)
+        self.tabs = QTabWidget()
+        self.tabs.currentChanged.connect(lambda index: self.search.setEnabled(index == 0))
+        self.tabs.addTab(self.table, "Инструменты")
+        self.market_table = make_table(["Листинг", "Источник", "Поле", "Значение", "Единица / валюта", "Дата наблюдения", "Получено", "Качество / отсутствие"])
+        self.daily_table = make_table(["Листинг", "Источник", "Поле", "Значение", "Единица / валюта", "Сессия", "Статус / версия", "Получено"])
+        self.fx_table = make_table(["Источник", "Пара", "Курс за 1 ед.", "Действует с", "Получено", "Качество / версия"])
+        for table, title in ((self.market_table, "Последние значения"), (self.daily_table, "Дневные данные"), (self.fx_table, "FX")):
+            table.setAccessibleName(title)
+            table.setColumnWidth(0, 220)
+            table.setColumnWidth(1, 200)
+            self.tabs.addTab(table, title)
+        for table in (self.market_table, self.daily_table):
+            for index, width in enumerate((220, 250, 140, 200, 180, 210, 210, 300)):
+                table.setColumnWidth(index, width)
+        for index, width in enumerate((280, 110, 220, 140, 240, 230)):
+            self.fx_table.setColumnWidth(index, width)
+        layout.addWidget(self.tabs, 2)
         self.preview_status = QLabel("Импорт: выберите исходный файл для предпросмотра. Позиции и деньги не переносятся.")
         self.preview_status.setWordWrap(True)
         layout.addWidget(self.preview_status)
@@ -117,7 +151,7 @@ class CatalogWindow(QMainWindow):
         self.apply_button.setEnabled(False)
         self.apply_button.clicked.connect(self.apply_preview)
         layout.addWidget(self.apply_button)
-        self.footer = QLabel("Котировки и время успешного обновления отсутствуют: рыночный модуль ещё не подключён.")
+        self.footer = QLabel()
         self.footer.setObjectName("muted")
         self.footer.setWordWrap(True)
         layout.addWidget(self.footer)
@@ -154,6 +188,70 @@ class CatalogWindow(QMainWindow):
         fill_table(self.table, rows)
         self.summary.setText(f"Инструментов: {len(instruments)} · показано: {len(rows)}" if instruments
                              else "Нет данных. Добавьте справочник через предпросмотр импорта JSON.")
+        self.reload_market()
+
+    def reload_market(self):
+        self.market_import_button.setEnabled(self.catalog.schema_version == 2)
+        if self.catalog.schema_version != 2:
+            self.footer.setText("Схема v1: рыночное хранилище требует команды migrate --apply. Данные справочника доступны.")
+            return
+        store = MarketStore(self.catalog)
+        sources = {item.id: item.name for item in store.sources()}
+        listings = {item.id: f"{item.venue}/{item.board}/{item.symbol}" for item in self.catalog.listings()}
+        latest = store.latest()
+        latest_rows, daily_rows = [], []
+        for item in latest:
+            q = item.quote
+            observed = local_time(q.observed_at) if q.observed_at else (q.market_date.isoformat() if q.market_date else "неизвестно")
+            latest_rows.append((listings[q.listing_id], sources[item.source_id], FIELD_NAMES[q.field],
+                                q.value, f"{UNIT_NAMES[q.unit]} {q.currency or ''}".strip(), observed,
+                                local_time(q.retrieved_at), q.missing_reason or QUALITY_NAMES[q.quality]))
+        for item in store.daily():
+            q = item.quote
+            daily_rows.append((listings[q.listing_id], sources[item.source_id], FIELD_NAMES[q.field],
+                               q.value, f"{UNIT_NAMES[q.unit]} {q.currency or ''}".strip(), item.session_date,
+                               f"{'подтверждено' if item.finality == 'confirmed' else 'предварительно'} / v{item.revision}; {q.missing_reason or QUALITY_NAMES[q.quality]}",
+                               local_time(q.retrieved_at)))
+        fill_table(self.market_table, latest_rows)
+        fill_table(self.daily_table, daily_rows)
+        fill_table(self.fx_table, [(sources[item.source_id], f"{item.fx.base_currency}/{item.fx.quote_currency}",
+                                   item.fx.rate, item.fx.rate_date, local_time(item.fx.retrieved_at),
+                                   f"{QUALITY_NAMES[item.fx.quality]} / v{item.revision}") for item in store.fx_rates()])
+        for table, column in ((self.market_table, 3), (self.daily_table, 3), (self.fx_table, 2)):
+            for row in range(table.rowCount()):
+                table.item(row, column).setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        imports = store.imports()
+        imported = local_time(datetime.fromisoformat(imports[-1]["imported_at"])) if imports else "нет"
+        status = "Сохранённые данные; актуальность не подтверждена" if latest or store.fx_rates() else "Рыночных данных нет"
+        self.footer.setText(f"{status}. Локальный импорт: {imported}. Последнее успешное обновление: нет — синхронизация ещё не подключена. Дата получения не является датой цены.")
+
+    def choose_market_file(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Сохранённый legacy-кэш", "", "JSON (*.json)")
+        if path:
+            self.load_market_preview(path)
+
+    def load_market_preview(self, path):
+        self.preview, self.market_preview = None, None
+        self.apply_button.setEnabled(False)
+        self.preview_table.hide()
+        try:
+            self.market_preview = preview_legacy_market(self.catalog, path)
+            preview = self.market_preview
+            self.preview_table.setColumnCount(5)
+            self.preview_table.setHorizontalHeaderLabels(["Листинг / пара", "Поле", "Значение", "Дата / получение", "Качество / предупреждение"])
+            rows = [(q.listing_id, FIELD_NAMES[q.field], q.value, local_time(q.retrieved_at),
+                     q.missing_reason or "Дата цены / единица цены не подтверждены") for q in preview.quotes]
+            rows += [(f"{fx.base_currency}/{fx.quote_currency}", "FX за 1 ед.", fx.rate, fx.rate_date, "legacy: не проверено") for fx in preview.fx]
+            fill_table(self.preview_table, rows)
+            self.preview_table.show()
+            self.preview_status.setText(f"Кэш: {len(preview.quotes)} полей, {len(preview.fx)} курсов. "
+                                        f"Предупреждений: {len(preview.warnings)}. "
+                                        "История daily и дата успешной синхронизации не создаются.")
+            self.preview_status.setToolTip("\n".join(preview.warnings))
+            self.apply_button.setText("Перенести рыночный кэш на эту копию БД")
+            self.apply_button.setEnabled(True)
+        except (CatalogError, OSError, sqlite3.Error) as exc:
+            self.preview_status.setText(f"Предпросмотр не выполнен: {exc}")
 
     def choose_file(self):
         path, _ = QFileDialog.getOpenFileName(self, "Исходный legacy JSON", "", "JSON (*.json)")
@@ -161,7 +259,9 @@ class CatalogWindow(QMainWindow):
             self.load_preview(path)
 
     def load_preview(self, path):
-        self.preview = None
+        self.preview, self.market_preview = None, None
+        self.preview_table.setHorizontalHeaderLabels(["Тикер", "UUID инструмента", "Режим / лот", "Действие", "Предупреждения / конфликты"])
+        self.apply_button.setText("Перенести справочник на эту копию БД")
         self.apply_button.setEnabled(False)
         self.preview_table.hide()
         try:
@@ -185,6 +285,17 @@ class CatalogWindow(QMainWindow):
             self.preview_status.setText(f"Предпросмотр не выполнен: {exc}")
 
     def apply_preview(self):
+        if self.market_preview is not None:
+            self.apply_button.setEnabled(False)
+            try:
+                backup, changed = apply_legacy_market(self.catalog, self.market_preview)
+                self.preview_status.setText(f"Локальный кэш перенесён: {changed} полей/курсов. Резервная копия: {backup}")
+                self.market_preview = None
+                self.reload_market()
+                self.tabs.setCurrentWidget(self.market_table)
+            except (CatalogError, OSError, sqlite3.Error) as exc:
+                self.preview_status.setText(f"Импорт не выполнен: {exc}. Повторите предпросмотр.")
+            return
         if self.preview is None:
             return
         self.apply_button.setEnabled(False)
