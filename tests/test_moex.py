@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import Mock
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
+from urllib.parse import parse_qs, urlsplit
 
 from capital_observatory.catalog import Catalog, TradingListing
 from capital_observatory.market_data import MarketStore, MarketDataError
@@ -134,8 +135,12 @@ class MoexContractTests(unittest.TestCase):
         self.assertEqual(snapshot.latest[0].market_date, date(2026, 11, 30))
 
     def test_route_uses_explicit_market_board_and_symbol_without_guessing(self):
-        self.assertEqual(snapshot_url(SHARE, "shares"), BASE_URL +
-                         "engines/stock/markets/shares/boards/TEST/securities/TESTSHARE.json?iss.meta=off&iss.only=securities%2Cmarketdata")
+        url = urlsplit(snapshot_url(SHARE, "shares"))
+        self.assertEqual(url.path, "/iss/engines/stock/markets/shares/boards/TEST/securities/TESTSHARE.json")
+        query = parse_qs(url.query)
+        self.assertEqual(query["iss.only"], ["securities,marketdata"])
+        self.assertIn("SECID", query["securities.columns"][0].split(","))
+        self.assertIn("LAST", query["marketdata.columns"][0].split(","))
         for listing in (replace(SHARE, board=None), replace(SHARE, venue="OTHER"),
                         replace(SHARE, symbol="a/b"), replace(SHARE, board="")):
             with self.assertRaises(MoexError):
@@ -147,7 +152,7 @@ class MoexContractTests(unittest.TestCase):
         transport = Mock()
         transport.get.return_value = payload()
         result = MoexAdapter(transport, clock=lambda: NOW).snapshot(SHARE, "shares")
-        transport.get.assert_called_once_with(snapshot_url(SHARE, "shares"))
+        transport.get.assert_called_once_with(snapshot_url(SHARE, "shares"), timeout=12)
         self.assertEqual(result.latest[0].retrieved_at, NOW)
 
     def test_storage_roundtrip_and_null_preserves_previous_accrued(self):
