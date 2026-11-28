@@ -1,0 +1,81 @@
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtCore import QSettings, QTimer
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+from capital_observatory.catalog import Catalog
+from capital_observatory.ui import CatalogWindow
+from capital_observatory.__main__ import main
+
+
+class CatalogUiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.catalog = Catalog(self.root / "catalog.sqlite3", create=True)
+        self.addCleanup(self.catalog.close)
+        self.settings = QSettings(str(self.root / "settings.ini"), QSettings.Format.IniFormat)
+        self.window = CatalogWindow(self.catalog, settings=self.settings)
+        self.addCleanup(self.window.close)
+
+    def test_empty_preview_apply_filter_and_persisted_theme(self):
+        self.window.show()
+        self.app.processEvents()
+        self.assertIn("Нет данных", self.window.summary.text())
+        self.assertEqual(self.window.table.rowCount(), 0)
+        self.assertFalse(self.window.apply_button.isEnabled())
+        fixture = Path(__file__).parent / "fixtures/catalog_legacy.json"
+        self.window.load_preview(fixture)
+        self.assertEqual(self.window.preview_table.rowCount(), 3)
+        self.assertEqual(self.window.table.rowCount(), 0)
+        self.assertTrue(self.window.apply_button.isEnabled())
+        self.window.apply_preview()
+        self.assertEqual(self.window.table.rowCount(), 3)
+        self.assertIn("Резервная копия", self.window.preview_status.text())
+        self.assertFalse(self.window.apply_button.isEnabled())
+        self.window.search.setFocus()
+        QTest.keyClicks(self.window.search, "TEST1")
+        self.assertEqual(self.window.table.rowCount(), 1)
+        self.window.search.setText("no-match")
+        self.assertEqual(self.window.table.rowCount(), 0)
+        for theme in ("Graphite", "Paper", "Graphite"):
+            self.window.theme.setCurrentText(theme)
+            self.app.processEvents()
+        self.assertEqual(self.settings.value("theme"), "Graphite")
+        reopened = CatalogWindow(self.catalog, settings=self.settings)
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.theme.currentText(), "Graphite")
+
+    def test_bad_file_clears_previous_preview(self):
+        self.window.load_preview(Path(__file__).parent / "fixtures/catalog_legacy.json")
+        self.assertTrue(self.window.apply_button.isEnabled())
+        self.window.load_preview(self.root / "missing.json")
+        self.assertFalse(self.window.apply_button.isEnabled())
+        self.assertIsNone(self.window.preview)
+        self.assertIn("не выполнен", self.window.preview_status.text())
+
+    def test_stale_preview_does_not_import(self):
+        self.window.load_preview(Path(__file__).parent / "fixtures/catalog_legacy.json")
+        self.catalog.add_instrument("Конкурентная запись")
+        self.window.apply_preview()
+        self.assertIn("Каталог изменился", self.window.preview_status.text())
+        self.assertEqual(len(self.catalog.instruments()), 1)
+
+    def test_desktop_entry_point_opens_explicit_database_and_event_loop(self):
+        path = self.root / "desktop.sqlite3"
+        with patch("capital_observatory.ui.QSettings", return_value=self.settings):
+            QTimer.singleShot(25, self.app.quit)
+            self.assertEqual(main(["--db", str(path)]), 0)
+        with Catalog(path) as reopened:
+            self.assertEqual(reopened.instruments(), ())

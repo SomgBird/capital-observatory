@@ -1,0 +1,78 @@
+# Legacy reference and private portfolio files (never import with git add -f).
+/.old_project/
+
+# Secrets and machine-specific configuration; sanitized examples are versioned.
+.env
+.env.*
+!.env.example
+!.env.*.example
+!.env.template
+*.key
+*.p12
+*.pfx
+/secrets/
+
+# Python / PySide6 and future backend tooling.
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.conda/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+*.egg-info/
+*.egg
+/build/
+/dist/
+
+# Local databases, including SQLite journals and online backup sidecars.
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.dump
+
+# Runtime storage: statements, attachments, exports and backups may be private.
+# Keep migrations and synthetic fixtures outside these directories.
+/data/
+/backups/
+/imports/
+/exports/
+/uploads/
+/attachments/
+/logs/
+/artifacts/
+*.log
+*.bak
+*.tmp
+*.lock.tmp
+
+# Optional web frontend/build tooling from the roadmap; lockfiles stay tracked.
+node_modules/
+.next/
+.vite/
+.parcel-cache/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+
+# IDE and operating system local state; shared editor configuration is allowed.
+.idea/
+.vs/
+.vscode/*.local.json
+*.code-workspace
+*.swp
+*~
+.DS_Store
+Thumbs.db
+Desktop.ini

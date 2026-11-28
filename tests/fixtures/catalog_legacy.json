@@ -1,0 +1,16 @@
+{
+  "groups": [{"name": "Условная категория", "target": 100}],
+  "assets": [
+    {"ticker": "TESTAAA", "group": "Условная категория", "lots": 12, "target": 40},
+    {"ticker": "TESTBBB", "group": "Условная категория", "lots": 0, "target": 40},
+    {"ticker": "TESTCCC", "group": "Условная категория", "lots": 3, "target": 20}
+  ],
+  "quotes": {
+    "TESTAAA": {"name": "Тестовый инструмент А", "board": "TEST1", "lot": 10, "settlement_currency": "SUR", "price": 123.45},
+    "TESTBBB": {"name": "Тестовый инструмент Б", "board": "TEST2", "lot": 1.000000000000000001, "face_currency": "USD", "settlement_currency": "SUR", "price": null},
+    "TESTCCC": {"name": "Тестовый инструмент без листинга", "price": 100}
+  },
+  "deposit": 900000,
+  "fx": {"rates": {"USD": 80}},
+  "dividends": {}
+}
