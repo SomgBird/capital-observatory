@@ -1,6 +1,7 @@
 """Run the desktop catalogue or its offline command line interface."""
 import argparse
 from dataclasses import asdict
+from datetime import datetime
 import json
 from pathlib import Path
 import sqlite3
@@ -23,6 +24,12 @@ def main(argv=None):
     commands.add_parser("market", help="Прочитать latest/daily/FX и источники из БД")
     migration = commands.add_parser("migrate", help="Обновить v1→v2 с резервной копией")
     migration.add_argument("--apply", action="store_true", required=True)
+    moex = commands.add_parser("moex-preview", help="Проверить сохранённый JSON MOEX без сети и записи в БД")
+    moex.add_argument("source", type=Path)
+    moex.add_argument("--listing", required=True, help="UUID существующего листинга MOEX")
+    moex.add_argument("--market", required=True, choices=("shares", "bonds"))
+    moex.add_argument("--retrieved-at", required=True, type=datetime.fromisoformat,
+                      help="Фактическое время получения ответа ISO 8601 со смещением UTC")
     for command in ("preview", "import", "market-preview", "market-import"):
         sub = commands.add_parser(command)
         sub.add_argument("source", type=Path)
@@ -53,6 +60,15 @@ def main(argv=None):
                                   "fx": [asdict(item) for item in store.fx_rates()],
                                   "local_imports": store.imports(),
                                   "last_sync_success_at": None}, ensure_ascii=False, indent=2, default=str))
+            elif options.command == "moex-preview":
+                from capital_observatory.moex import MAX_BYTES, parse_snapshot
+                listing = next((item for item in catalog.listings() if item.id == options.listing), None)
+                if listing is None:
+                    raise CatalogError("Листинг с таким UUID не найден")
+                with options.source.open("rb") as stream:
+                    snapshot = parse_snapshot(stream.read(MAX_BYTES + 1), listing, options.market,
+                                              retrieved_at=options.retrieved_at)
+                print(json.dumps(asdict(snapshot), ensure_ascii=False, indent=2, default=str))
             elif options.command in ("market-preview", "market-import"):
                 preview = preview_legacy_market(catalog, options.source, scope=options.scope)
                 print(json.dumps(asdict(preview), ensure_ascii=False, indent=2, default=str))

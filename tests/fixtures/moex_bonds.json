@@ -1,0 +1,10 @@
+{
+  "securities": {
+    "columns": ["SECID", "BOARDID", "PREVPRICE", "PREVDATE", "CURRENCYID", "LOTSIZE", "FACEVALUE", "FACEUNIT", "ACCRUEDINT", "SETTLEDATE"],
+    "data": [["TESTBOND", "TESTB", 98.125, "2026-11-27", "SUR", 1, 1000.00001, "USD", 0, "2026-12-01"]]
+  },
+  "marketdata": {
+    "columns": ["SECID", "BOARDID", "LAST", "TIME", "SYSTIME", "UPDATETIME", "YIELD"],
+    "data": [["TESTBOND", "TESTB", null, null, "2026-11-29 10:00:00", "10:00:00", -0.125]]
+  }
+}

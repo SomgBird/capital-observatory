@@ -1,0 +1,10 @@
+{
+  "securities": {
+    "columns": ["SECID", "BOARDID", "PREVPRICE", "PREVDATE", "CURRENCYID", "LOTSIZE", "UNUSED"],
+    "data": [["TESTSHARE", "TEST", 123.456789012345678901, "2026-11-27", "SUR", 10, "synthetic"]]
+  },
+  "marketdata": {
+    "columns": ["BOARDID", "SECID", "LAST", "TIME", "SYSTIME", "UPDATETIME"],
+    "data": [["TEST", "TESTSHARE", 124.000000000000000001, "18:39:59", "2026-11-27 23:59:59", "23:59:58"]]
+  }
+}

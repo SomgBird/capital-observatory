@@ -21,5 +21,7 @@
 | [0003](0003-central-market-refresh.md) | proposed | Реализация общего coordinator и нового контракта адаптера |
 | [0004](0004-catalog-identity-and-import.md) | accepted для MD-01 | UUID, листинги, namespace mapping, схема v1 и безопасный перенос справочника |
 | [0005](0005-local-market-storage.md) | accepted для MD-02 | Миграция v1→v2, latest по полям, daily/FX с ревизиями, источники, локальный cache import |
+| [0006](0006-moex-http-adapter.md) | accepted для MD-03 | HTTP-only MOEX по решению владельца, строгий adapter/DTO и локальный preview; права источника unverified |
+| [0007](0007-per-instrument-data-sources.md) | accepted как направление плана; реализация planned | Несколько API, назначения по инструменту/листингу и набору, общий coordinator и явный резерв; дополнительные поставщики не выбраны |
 
 Статус proposed не означает одобрение владельцем. Обязательная политика MARKET_DATA действует независимо от согласования деталей реализации.
