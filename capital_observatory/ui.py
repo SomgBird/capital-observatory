@@ -48,7 +48,7 @@ def configure_fonts():
                 QFontDatabase.addApplicationFont(str(path))
 
 
-def fill_table(table, rows):
+def fill_table(table, rows, *, sortable=True):
     table.setSortingEnabled(False)
     table.setRowCount(len(rows))
     for i, row in enumerate(rows):
@@ -56,7 +56,7 @@ def fill_table(table, rows):
             item = QTableWidgetItem("—" if value is None else str(value))
             item.setToolTip(item.text())
             table.setItem(i, j, item)
-    table.setSortingEnabled(True)
+    table.setSortingEnabled(sortable)
 
 
 def make_table(headers):
@@ -146,6 +146,10 @@ class CatalogWindow(QMainWindow):
         self.refresh_status.setWordWrap(True)
         refresh_row.addWidget(self.refresh_status, 1)
         layout.addLayout(refresh_row)
+        self.market_dates = QLabel()
+        self.market_dates.setWordWrap(True)
+        self.market_dates.setAccessibleName("Даты локальных рыночных наблюдений")
+        layout.addWidget(self.market_dates)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Поиск по имени, ISIN, UUID, тикеру или режиму")
         self.search.setAccessibleName("Поиск инструментов")
@@ -209,6 +213,11 @@ class CatalogWindow(QMainWindow):
         history_layout.addWidget(self.history_table)
         self.tabs.addTab(self.history_panel, "Загрузка истории")
         self.tabs.setTabEnabled(self.tabs.indexOf(self.history_panel), catalog.schema_version >= 7)
+        self.data_status_panel = None
+        if catalog.schema_version >= 6:
+            from capital_observatory.data_ui import DataStatusPanel
+            self.data_status_panel = DataStatusPanel(catalog, self)
+            self.tabs.addTab(self.data_status_panel, "Состояние данных")
         layout.addWidget(self.tabs, 2)
         self.preview_status = QLabel("Импорт: выберите исходный файл для предпросмотра. Позиции и деньги не переносятся.")
         self.preview_status.setWordWrap(True)
@@ -334,6 +343,8 @@ class CatalogWindow(QMainWindow):
         self.reload_market()
 
     def reload_market(self):
+        if self.data_status_panel is not None:
+            self.data_status_panel.reload()
         self.market_import_button.setEnabled(self.catalog.schema_version >= 2)
         if self.catalog.schema_version < 2:
             self.footer.setText("Схема v1: рыночное хранилище требует команды migrate --apply. Данные справочника доступны.")
@@ -374,6 +385,15 @@ class CatalogWindow(QMainWindow):
                 "; ".join([r["error_code"] or "", *r["warnings"]]).strip("; ") or "—"
             ) for r in MarketResults(self.catalog).history()])
         latest = store.latest()
+        from capital_observatory.data_ui import date_range
+        price_dates = sorted({q.quote.observed_at.isoformat() if q.quote.observed_at else q.quote.market_date.isoformat()
+                              for q in latest if q.quote.field == "price" and q.quote.value is not None
+                              and (q.quote.observed_at or q.quote.market_date)})
+        unknown_dates = sum(q.quote.field == "price" and q.quote.value is not None
+                            and not (q.quote.observed_at or q.quote.market_date) for q in latest)
+        daily_dates = sorted({q.session_date.isoformat() for q in store.daily() if q.quote.value is not None})
+        self.market_dates.setText("Локальные котировки на: " + date_range(price_dates, unknown_dates)
+                                 + (" · Дневная история: " + date_range(daily_dates) if daily_dates else ""))
         latest_rows, daily_rows = [], []
         for item in latest:
             q = item.quote

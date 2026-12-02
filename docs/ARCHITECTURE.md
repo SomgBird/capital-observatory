@@ -101,6 +101,8 @@ MD-05.2 соединяет эти компоненты в `refresh.py`: `Refresh
 - Ключи рыночных наблюдений включают источник, листинг/режим и дату/время; для дневных данных учитывать исправления, не создавать дубли.
 
 ## 6. API и UI
+MD-08 добавляет `data_status.py` (локальный читающий фасад) и `data_ui.py` (Qt Data Status/редактор). Все изменения конфигурации проходят существующий `SourceRouter.preview/apply`, без новых таблиц; CLI `data-status` возвращает тот же диагностический снимок. Согласованность чтения проверяется SQLite data_version/total_changes, сетевого polling нет. [ADR 0015](adr/0015-offline-data-status-editor.md), [DATA_STATUS](DATA_STATUS.md).
+
 Примерные ресурсы (согласовать с существующим API): `/portfolios`, `/accounts`, `/transactions`, `/portfolios/{id}/positions`, `/portfolios/{id}/strategy`, `/portfolios/{id}/rebalance-plans`, `/portfolios/{id}/financial-plans`, `/instruments`, `/companies`, `/market-data/status`, `/market-data/refresh`, `/market-data/runs/{id}`, `/research`, `/alerts`. Читающие endpoint не выполняют синхронных внешних запросов. Обновление — отдельная команда с идентификатором задачи. Валидация на сервере; пагинация и фильтры; предсказуемые коды ошибок. UI не вычисляет окончательные финансовые результаты, только отображает и вводит параметры.
 
 ## 7. Эксплуатация

@@ -19,6 +19,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Capital Observatory · каталог и сохранённые рыночные данные")
     parser.add_argument("--db", type=Path, default=DEFAULT_DB)
     commands = parser.add_subparsers(dest="command")
+    commands.add_parser("data-status", help="Состояние, охват и источники из БД; без сети")
     commands.add_parser("init", help="Создать только схему справочника")
     commands.add_parser("list", help="Прочитать справочник из БД")
     commands.add_parser("market", help="Прочитать latest/daily/FX и источники из БД")
@@ -111,6 +112,9 @@ def main(argv=None):
                 print(json.dumps({"instruments": [asdict(i) for i in catalog.instruments()],
                                   "listings": [asdict(i) for i in catalog.listings()]},
                                  ensure_ascii=False, indent=2, default=str))
+            elif options.command == "data-status":
+                from capital_observatory.data_status import DataStatus
+                print(json.dumps(DataStatus(catalog).read(), ensure_ascii=False, indent=2, default=str))
             elif options.command == "sync-status":
                 from capital_observatory.sync import RefreshCoordinator
                 coordinator = RefreshCoordinator(catalog)
