@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta, timezone
 from decimal import Context, Decimal, Inexact, Rounded, localcontext
 from functools import wraps
+from dataclasses import fields, is_dataclass
 import re
 
 
@@ -39,6 +40,8 @@ def exact_context(function):
             return Decimal(value) if isinstance(value, int) and not isinstance(value, bool) else value
         args, kwargs = convert(args), convert(kwargs)
         def spans(value):
+            if is_dataclass(value) and not isinstance(value, type):
+                return [s for field in fields(value) for s in spans(getattr(value, field.name))]
             if isinstance(value, dict):
                 return [s for item in value.values() for s in spans(item)]
             if isinstance(value, (tuple, list)):

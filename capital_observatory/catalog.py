@@ -13,7 +13,7 @@ import re
 import sqlite3
 from uuid import UUID, uuid4
 
-from capital_observatory.migrations import SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_VERSION, V1_COLUMNS, V2_COLUMNS, V3_COLUMNS, V4_COLUMNS, V5_COLUMNS, V6_COLUMNS, V7_COLUMNS
+from capital_observatory.migrations import SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_VERSION, V1_COLUMNS, V2_COLUMNS, V3_COLUMNS, V4_COLUMNS, V5_COLUMNS, V6_COLUMNS, V7_COLUMNS, V8_COLUMNS, V8_TRIGGERS
 
 
 class CatalogError(ValueError):
@@ -166,7 +166,8 @@ class Catalog:
                         self._apply_result_schema()
                         self._apply_refresh_schema()
                         self._apply_history_schema()
-            elif version not in (1, 2, 3, 4, 5, 6, SCHEMA_VERSION):
+                        self._apply_directory_schema()
+            elif version not in (1, 2, 3, 4, 5, 6, 7, SCHEMA_VERSION):
                 raise CatalogError(f"Неподдерживаемая версия схемы: {version}")
             self._check_schema()
         except Exception:
@@ -187,7 +188,7 @@ class Catalog:
         return self.db.execute("PRAGMA user_version").fetchone()[0]
 
     def _check_schema(self):
-        if self.schema_version not in (1, 2, 3, 4, 5, 6, SCHEMA_VERSION):
+        if self.schema_version not in (1, 2, 3, 4, 5, 6, 7, SCHEMA_VERSION):
             raise CatalogError("Неподдерживаемая версия схемы")
         columns = dict(V1_COLUMNS)
         if self.schema_version >= 2:
@@ -202,6 +203,11 @@ class Catalog:
             columns.update(V6_COLUMNS)
         if self.schema_version >= 7:
             columns.update(V7_COLUMNS)
+        if self.schema_version >= 8:
+            columns.update(V8_COLUMNS)
+            triggers = {row[0] for row in self.db.execute("SELECT name FROM sqlite_master WHERE type='trigger'")}
+            if not set(V8_TRIGGERS) <= triggers:
+                raise CatalogError('Отсутствуют ограничения связей портфелей и счетов; БД не изменена')
         for table, expected in columns.items():
             actual = [row[1] for row in self.db.execute(f"PRAGMA table_info({table})")]
             if actual != expected.split():
@@ -253,9 +259,16 @@ class Catalog:
         # Includes observations/configuration, not only catalogue rows.
         return (self.schema_version, hashlib.sha256("\n".join(self.db.iterdump()).encode("utf-8")).hexdigest())
 
+    def _apply_directory_schema(self):
+        for statement in SCHEMA_V8:
+            self.db.execute(statement)
+        self.db.execute('INSERT INTO schema_migration VALUES (8, ?, ?)',
+                        ('portfolio and account directory', datetime.now(UTC).isoformat(timespec='microseconds')))
+        self.db.execute('PRAGMA user_version = 8')
+
     def migrate(self, *, target_version=SCHEMA_VERSION):
         """Explicit additive upgrade with backup; never silently upgrade on open."""
-        if target_version not in (2, 3, 4, 5, 6, 7) or target_version < self.schema_version:
+        if target_version not in (2, 3, 4, 5, 6, 7, 8) or target_version < self.schema_version:
             raise CatalogError("Неподдерживаемая версия для миграции")
         if self.schema_version == target_version:
             return None
@@ -281,6 +294,8 @@ class Catalog:
                     self._apply_refresh_schema()
                 if self.schema_version == 6 and target_version >= 7:
                     self._apply_history_schema()
+                if self.schema_version == 7 and target_version >= 8:
+                    self._apply_directory_schema()
             self._check_schema()
         return backup
 

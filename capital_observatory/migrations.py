@@ -1,6 +1,55 @@
 """Additive schemas for local observations, routing and refresh coordination."""
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
+SCHEMA_V8 = (
+    """CREATE TABLE portfolio (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL CHECK(length(trim(name))>0 AND name=trim(name)),
+        description TEXT NOT NULL, base_currency TEXT NOT NULL CHECK(base_currency GLOB '[A-Z][A-Z][A-Z]'),
+        kind TEXT NOT NULL CHECK(kind IN ('real','virtual')),
+        status TEXT NOT NULL CHECK(status IN ('active','archived')),
+        horizon_date TEXT, goal TEXT NOT NULL, benchmark TEXT NOT NULL,
+        notes TEXT NOT NULL, risk_level TEXT NOT NULL,
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        revision INTEGER NOT NULL CHECK(typeof(revision)='integer' AND revision>0))""",
+    """CREATE TABLE account (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL CHECK(length(trim(name))>0 AND name=trim(name)),
+        account_type TEXT NOT NULL CHECK(account_type IN ('broker','iis','bank','cash','virtual')),
+        institution TEXT NOT NULL, description TEXT NOT NULL, notes TEXT NOT NULL,
+        restrictions TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('active','archived')),
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        revision INTEGER NOT NULL CHECK(typeof(revision)='integer' AND revision>0))""",
+    """CREATE TABLE portfolio_account (
+        portfolio_id TEXT NOT NULL REFERENCES portfolio(id) ON DELETE RESTRICT,
+        account_id TEXT NOT NULL REFERENCES account(id) ON DELETE RESTRICT,
+        created_at TEXT NOT NULL, PRIMARY KEY(portfolio_id,account_id))""",
+    "CREATE INDEX portfolio_account_account ON portfolio_account(account_id,portfolio_id)",
+    """CREATE TRIGGER portfolio_identity_guard BEFORE UPDATE ON portfolio
+        WHEN NEW.id!=OLD.id OR NEW.kind!=OLD.kind OR NEW.base_currency!=OLD.base_currency
+             OR NEW.created_at!=OLD.created_at
+        BEGIN SELECT RAISE(ABORT,'immutable_portfolio_identity'); END""",
+    """CREATE TRIGGER account_identity_guard BEFORE UPDATE ON account
+        WHEN NEW.id!=OLD.id OR NEW.created_at!=OLD.created_at
+             OR (NEW.account_type='virtual')!=(OLD.account_type='virtual')
+        BEGIN SELECT RAISE(ABORT,'immutable_account_domain'); END""",
+    """CREATE TRIGGER portfolio_account_insert_guard BEFORE INSERT ON portfolio_account
+        WHEN (SELECT kind FROM portfolio WHERE id=NEW.portfolio_id) !=
+                CASE (SELECT account_type FROM account WHERE id=NEW.account_id)
+                WHEN 'virtual' THEN 'virtual' ELSE 'real' END
+             OR (SELECT status FROM portfolio WHERE id=NEW.portfolio_id)!='active'
+             OR (SELECT status FROM account WHERE id=NEW.account_id)!='active'
+        BEGIN SELECT RAISE(ABORT,'incompatible_or_archived_link'); END""",
+    """CREATE TRIGGER portfolio_account_update_guard BEFORE UPDATE ON portfolio_account
+        BEGIN SELECT RAISE(ABORT,'immutable_portfolio_account_link'); END""",
+)
+V8_COLUMNS = {
+    'portfolio': 'id name description base_currency kind status horizon_date goal benchmark notes risk_level created_at updated_at revision',
+    'account': 'id name account_type institution description notes restrictions status created_at updated_at revision',
+    'portfolio_account': 'portfolio_id account_id created_at',
+}
+V8_TRIGGERS = ('portfolio_identity_guard', 'account_identity_guard',
+               'portfolio_account_insert_guard', 'portfolio_account_update_guard')
 SCHEMA_V7 = (
     """CREATE TABLE history_calendar_revision (
         version INTEGER PRIMARY KEY CHECK(version>0), recorded_at TEXT NOT NULL,

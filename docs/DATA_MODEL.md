@@ -1,5 +1,19 @@
 # Реализованная модель данных
 
+Актуально после PF-01 (03.12.2026): новая БД — **v8**, прежние v1–v7 открываются без upgrade. Все инструменты/наблюдения/источники по-прежнему общие, не имеют portfolio_id. Добавлены только пустые справочники и связи ниже; финансовых остатков/ledger ещё нет. Остальные разделы сохраняют историю срезов.
+
+## Портфели и счета PF-01 (v8)
+
+| Таблица | Ключи и содержимое |
+|---|---|
+| `portfolio` | PK UUID; name/description/base_currency, real/virtual, active/archived, nullable horizon_date, goal/benchmark/notes/risk_level (текст), created_at/updated_at UTC, revision integer > 0 |
+| `account` | PK UUID; name, account_type broker/iis/bank/cash/virtual, institution/description/notes/restrictions (текст), status, created_at/updated_at UTC, revision |
+| `portfolio_account` | Составной PK portfolio_id/account_id, FK RESTRICT на обе сущности, created_at UTC; индекс account_id/portfolio_id |
+
+Триггеры: неизменность идентичности/домена real/virtual и валюты портфеля; совместимость и активность при новой связи; UPDATE связи запрещён. Существующие архивные связи сохраняются. Дубликат связи — no-op в API, PK в SQL. Сервис требует актуальную revision при изменении/удалении; удаление связанных записей запрещено. Будущий ledger дополнительно должен ссылаться на использованные сущности/связи. Поля текста не заменяют будущие Goal/Strategy/rules и не вычисляют стоимость. [Контракт](PORTFOLIOS.md), [ADR 0018](adr/0018-portfolio-account-directory.md).
+
+Историческая сводка MD-07:
+
 На 02.12.2026 реализованы MD-01–07 и базовая конфигурация MD-09 (текущая схема v7). Все перечисленные таблицы общие и не имеют `portfolio_id`. Исторические разделы ниже показывают порядок добавления схем; новые БД создаются v7, прежние v1–v6 открываются без скрытого upgrade.
 
 ## Дневная история MD-07 (v7)

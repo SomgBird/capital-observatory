@@ -222,7 +222,9 @@ class MarketTests(unittest.TestCase):
             self.store.save(disabled.id, latest=(self.quote(),))
         self.assertEqual(self.store.imports(), ())
         tables = {row[0] for row in self.catalog.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        self.assertTrue(tables.isdisjoint({"portfolio", "ledger_entry"}))
+        self.assertNotIn('ledger_entry', tables)
+        self.assertEqual(self.catalog.db.execute('SELECT COUNT(*) FROM portfolio').fetchone()[0], 0)
+        self.assertEqual(self.catalog.db.execute('SELECT COUNT(*) FROM account').fetchone()[0], 0)
         self.assertIsNone(self.catalog.db.execute("SELECT last_success_at FROM sync_state").fetchone()[0])
 
 

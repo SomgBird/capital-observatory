@@ -1,7 +1,7 @@
 """Legacy buy-only squared-deviation baseline, ported to exact Decimal.
 
-No I/O or implicit FX refresh. Caller supplies a fixed snapshot. Transitional
-same-day FX guard is retained until S1.1 defines stale-data warning DTOs.
+No I/O or implicit FX refresh. Caller supplies a fixed snapshot. S1.1 can
+explicitly allow stale FX after exposing snapshot warnings to the user.
 """
 from decimal import Decimal
 from .common import today_moscow, currency_code, valid_number, exact_context
@@ -106,12 +106,12 @@ def target_errors(data):
 
 
 @exact_context
-def rebalance(data, deposit, *, on_date=None):
+def rebalance(data, deposit, *, on_date=None, allow_stale_fx=False):
     """Allocate a deposit into whole lots without modifying the portfolio."""
     validate(data)
     if not valid_number(deposit):
         raise ValueError('Введите неотрицательную конечную сумму.')
-    if fx_needs_refresh(data, on_date):
+    if not allow_stale_fx and fx_needs_refresh(data, on_date):
         raise ValueError('Обновите валютные курсы ЦБ перед расчётом покупок: ' + ', '.join(sorted(required_currencies(data))))
     groups, costs, values, total = calculate(data)
     if any(value is None and asset['lots'] > 0 for asset, value in zip(data['assets'], values)):

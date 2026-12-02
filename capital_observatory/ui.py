@@ -1,6 +1,7 @@
 """Qt local views with explicit import and gated startup/manual refresh worker."""
 import sqlite3
 import os
+import hashlib
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -137,6 +138,19 @@ class CatalogWindow(QMainWindow):
         note.setObjectName("muted")
         note.setWordWrap(True)
         layout.addWidget(note)
+        self.current_portfolio_id = None
+        self.context_key = 'portfolio_context/' + hashlib.sha256(str(catalog.path).encode('utf-8')).hexdigest()[:24]
+        context_row = QHBoxLayout()
+        context_row.addWidget(QLabel('Контекст'))
+        self.portfolio_selector = QComboBox()
+        self.portfolio_selector.setAccessibleName('Текущий портфель или все реальные портфели')
+        self.portfolio_selector.setMinimumContentsLength(15)
+        self.portfolio_selector.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.portfolio_selector.addItem('Все реальные портфели', None)
+        self.portfolio_selector.setEnabled(catalog.schema_version >= 8)
+        self.portfolio_selector.currentIndexChanged.connect(lambda index: self.change_context(index, persist=True))
+        context_row.addWidget(self.portfolio_selector, 1)
+        layout.addLayout(context_row)
         refresh_row = QHBoxLayout()
         self.refresh_button = QPushButton("Обновить рыночные данные")
         self.refresh_button.setEnabled(catalog.schema_version >= 6)
@@ -218,6 +232,22 @@ class CatalogWindow(QMainWindow):
             from capital_observatory.data_ui import DataStatusPanel
             self.data_status_panel = DataStatusPanel(catalog, self)
             self.tabs.addTab(self.data_status_panel, "Состояние данных")
+        self.portfolio_panel = None
+        if catalog.schema_version >= 2:
+            from capital_observatory.portfolio_ui import PortfolioPanel
+            self.portfolio_panel = PortfolioPanel(catalog, self)
+            self.tabs.addTab(self.portfolio_panel, "Позиции и покупки")
+        self.directory_panel = None
+        if catalog.schema_version >= 8:
+            from capital_observatory.directory_ui import DirectoryPanel
+            self.directory_panel = DirectoryPanel(catalog, self)
+            self.directory_panel.changed.connect(self.reload_context)
+            self.tabs.addTab(self.directory_panel, 'Портфели и счета')
+        else:
+            directory_note = QLabel('Портфели и счета: требуется явная миграция копии БД до v8 с резервной копией. См. README.')
+            directory_note.setWordWrap(True)
+            directory_note.setMargin(12)
+            self.tabs.addTab(directory_note, 'Портфели и счета')
         layout.addWidget(self.tabs, 2)
         self.preview_status = QLabel("Импорт: выберите исходный файл для предпросмотра. Позиции и деньги не переносятся.")
         self.preview_status.setWordWrap(True)
@@ -236,8 +266,65 @@ class CatalogWindow(QMainWindow):
         self.footer.setObjectName("muted")
         self.footer.setWordWrap(True)
         layout.addWidget(self.footer)
+        self._directory_visible = False
+        self._preview_table_was_visible = False
+        self.tabs.currentChanged.connect(self.update_page_controls)
         self.set_theme(self.theme.currentText())
         self.reload()
+        self.reload_context(initial=True)
+
+    def update_page_controls(self, *_):
+        directory = self.directory_panel is not None and self.tabs.currentWidget() is self.directory_panel
+        for widget in (self.search, self.summary, self.preview_status, self.apply_button,
+                       self.import_button, self.market_import_button):
+            widget.setVisible(not directory)
+        if directory and not self._directory_visible:
+            self._preview_table_was_visible = not self.preview_table.isHidden()
+            self.preview_table.hide()
+        elif self._directory_visible and not directory:
+            self.preview_table.setVisible(self._preview_table_was_visible)
+        self._directory_visible = directory
+
+    def reload_context(self, *, initial=False):
+        if self.directory_panel is None:
+            return
+        from capital_observatory.directory_ui import KINDS, STATUSES
+        previous = self.settings.value(self.context_key, '') if initial else self.current_portfolio_id
+        self.portfolio_selector.blockSignals(True)
+        self.portfolio_selector.clear()
+        self.portfolio_selector.addItem('Все реальные портфели', None)
+        for p in self.directory_panel.directory.portfolios():
+            self.portfolio_selector.addItem(f'{KINDS[p.kind]} · {p.name} · {STATUSES[p.status]} · {p.id[:8]}', p.id)
+        index = self.portfolio_selector.findData(previous)
+        self.portfolio_selector.setCurrentIndex(index if index >= 0 else 0)
+        self.portfolio_selector.blockSignals(False)
+        if previous and index < 0:
+            self.settings.setValue(self.context_key, '')
+        self.change_context(self.portfolio_selector.currentIndex(), persist=False)
+
+    def change_context(self, index, *, persist=False):
+        if self.directory_panel is None:
+            return
+        identity = self.portfolio_selector.itemData(index)
+        self.directory_panel.set_context(identity)
+        identity = self.directory_panel.context_id
+        if identity != self.portfolio_selector.itemData(index):
+            self.portfolio_selector.blockSignals(True)
+            self.portfolio_selector.setCurrentIndex(0)
+            self.portfolio_selector.blockSignals(False)
+            persist = True
+        changed = identity != self.current_portfolio_id
+        self.current_portfolio_id = identity
+        if persist:
+            self.settings.setValue(self.context_key, identity or '')
+        if self.portfolio_panel is not None:
+            tab = self.tabs.indexOf(self.portfolio_panel)
+            if changed:
+                self.portfolio_panel.invalidate()
+            if identity is not None and self.tabs.currentWidget() is self.portfolio_panel:
+                self.tabs.setCurrentWidget(self.directory_panel)
+            self.tabs.setTabEnabled(tab, identity is None)
+            self.tabs.setTabToolTip(tab, 'Переходный файл вне портфелей; доступен в общем контексте до импорта в ledger')
 
     def startup_refresh(self):
         # Called once by the application entry point, never by reads/show/theme.

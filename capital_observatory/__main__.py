@@ -21,12 +21,35 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command")
     legacy = commands.add_parser("legacy-preview", help="Проверить прежний JSON/XLSX без записи позиций и обращения к БД/сети")
     legacy.add_argument("source", type=Path)
+    positions = commands.add_parser("positions", help="Read-only позиции и сценарий по локальной БД; без сети")
+    positions.add_argument("source", type=Path)
+    positions.add_argument("--mapping", type=Path, required=True,
+                           help="JSON: bindings (ticker/listing_id/position_lot_size/source_id) и fx_sources")
+    positions.add_argument("--budget", help="Явный бюджет сценария в RUB; не денежный остаток")
+    positions.add_argument("--acknowledge-warnings", action="store_true")
     commands.add_parser("data-status", help="Состояние, охват и источники из БД; без сети")
     commands.add_parser("init", help="Создать только схему справочника")
     commands.add_parser("list", help="Прочитать справочник из БД")
     commands.add_parser("market", help="Прочитать latest/daily/FX и источники из БД")
-    migration = commands.add_parser("migrate", help="Обновить v1–v6→v7 с резервной копией")
+    migration = commands.add_parser("migrate", help="Обновить v1–v7→v8 с резервной копией")
     migration.add_argument("--apply", action="store_true", required=True)
+    for resource in ('portfolio', 'account'):
+        commands.add_parser(resource + 's', help='Прочитать справочник без сети')
+        for action in ('create', 'update', 'delete'):
+            sub = commands.add_parser(f'{resource}-{action}', help='Изменить только метаданные; финансовые операции не создаются')
+            if action != 'create':
+                sub.add_argument('identity')
+                sub.add_argument('--revision', type=int, required=True)
+            if action != 'delete':
+                sub.add_argument('source', type=Path, help='JSON с полями метаданных')
+            sub.add_argument('--apply', action='store_true', required=True)
+    for name in ('portfolio-link', 'portfolio-unlink'):
+        sub = commands.add_parser(name, help='Связь N:M без распределения денег/бумаг')
+        sub.add_argument('--portfolio', required=True)
+        sub.add_argument('--account', required=True)
+        sub.add_argument('--apply', action='store_true', required=True)
+    context = commands.add_parser('portfolio-context', help='Метаданные выбранного контекста; без позиций/оценки')
+    context.add_argument('--portfolio', help='Без ID — только реальные портфели и счета')
     sync_status = commands.add_parser("sync-status", help="Прочитать сохранённое расписание, паузы и охват; без сети")
     sync_status.add_argument("--run", help="ID запуска для подробностей; без токена владения")
     commands.add_parser("refresh", help="Ручное обновление сохранённого охвата с проверкой прав")
@@ -118,6 +141,55 @@ def main(argv=None):
                                            "deposit — параметр плана, не денежный остаток."]}, ensure_ascii=False, indent=2))
             return 0
         with Catalog(options.db, create=options.command in (None, "init")) as catalog:
+            if options.command in {'portfolios', 'accounts', 'portfolio-context', 'portfolio-link', 'portfolio-unlink',
+                                   'portfolio-create', 'portfolio-update', 'portfolio-delete',
+                                   'account-create', 'account-update', 'account-delete'}:
+                from capital_observatory.portfolios import PortfolioDirectory
+                directory = PortfolioDirectory(catalog)
+                command = options.command
+                if command in {'portfolios', 'accounts'}:
+                    output = [asdict(item) for item in getattr(directory, command)()]
+                elif command == 'portfolio-context':
+                    output = asdict(directory.context(options.portfolio))
+                elif command in {'portfolio-link', 'portfolio-unlink'}:
+                    output = {'changed': getattr(directory, command.split('-')[1])(options.portfolio, options.account)}
+                else:
+                    entity, action = command.split('-')
+                    if action == 'delete':
+                        getattr(directory, 'delete_' + entity)(options.identity, options.revision)
+                        output = {'deleted': options.identity}
+                    else:
+                        try:
+                            values = json.loads(options.source.read_text(encoding='utf-8-sig'))
+                            if not isinstance(values, dict):
+                                raise ValueError('Ожидался JSON object с полями метаданных')
+                            item = (getattr(directory, 'create_' + entity)(**values) if action == 'create' else
+                                    getattr(directory, 'update_' + entity)(options.identity, options.revision, **values))
+                        except (ValueError, TypeError, KeyError) as exc:
+                            raise CatalogError(f'Метаданные не сохранены: {exc}') from exc
+                        output = asdict(item)
+                print(json.dumps(output, ensure_ascii=False, indent=2))
+                return 0
+            if options.command == "positions":
+                from decimal import Decimal
+                from capital_observatory.portfolio_view import PortfolioMarketService, PositionBinding, load_positions, plan_purchases
+                from zipfile import BadZipFile
+                from xml.etree.ElementTree import ParseError
+                try:
+                    config = json.loads(options.mapping.read_text(encoding="utf-8-sig"), parse_float=Decimal)
+                    bindings = tuple(PositionBinding(row["ticker"], row["listing_id"],
+                                     Decimal(str(row["position_lot_size"])), row.get("source_id"))
+                                     for row in config["bindings"])
+                    view = PortfolioMarketService(catalog).read(load_positions(options.source), bindings,
+                                                                fx_sources=config.get("fx_sources"))
+                    output = {"mode": "read_only_transition", "valuation": asdict(view)}
+                    if options.budget is not None:
+                        output["plan"] = asdict(plan_purchases(view, Decimal(options.budget),
+                                                acknowledge_warnings=options.acknowledge_warnings))
+                except (ValueError, ArithmeticError, TypeError, KeyError, BadZipFile, ParseError) as exc:
+                    raise CatalogError(f"Позиции/сценарий недоступны: {exc}") from exc
+                print(json.dumps(output, ensure_ascii=False, indent=2, default=str))
+                return 0
             if options.command is None:
                 from capital_observatory.ui import run
                 return run(catalog)

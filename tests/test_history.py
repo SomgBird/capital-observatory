@@ -354,11 +354,11 @@ class HistoryTests(unittest.TestCase):
         with Catalog(path) as old:
             baseline = "\n".join(old.db.iterdump())
             with patch("capital_observatory.catalog.SCHEMA_V7", (*SCHEMA_V7, "BAD DDL")):
-                with self.assertRaises(sqlite3.Error): old.migrate()
+                with self.assertRaises(sqlite3.Error): old.migrate(target_version=7)
             self.assertEqual("\n".join(old.db.iterdump()), baseline)
-            backup = old.migrate()
+            backup = old.migrate(target_version=7)
             self.assertEqual(old.schema_version, 7)
-            self.assertIsNone(old.migrate())
+            self.assertIsNone(old.migrate(target_version=7))
             self.assertEqual(old.db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
             self.assertEqual(old.db.execute("PRAGMA foreign_key_check").fetchall(), [])
             self.assertEqual(HistorySettings(old, clock=lambda: self.clock.now).configuration()["entries"], [])
@@ -372,5 +372,5 @@ class HistoryTests(unittest.TestCase):
                 with Catalog(restored) as other: other.add_instrument("Race")
                 return result
             with patch.object(old, "backup", side_effect=race):
-                with self.assertRaises(CatalogError): old.migrate()
+                with self.assertRaises(CatalogError): old.migrate(target_version=7)
             self.assertEqual(old.schema_version, 6)
