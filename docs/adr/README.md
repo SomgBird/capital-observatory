@@ -27,5 +27,6 @@
 | [0009](0009-versioned-source-routing.md) | accepted для базовых срезов MD-09 | SQLite v3, история mapping/назначений, offline реестр контрактов/resolver и CLI; без исполнения и нового API |
 | [0010](0010-persistent-refresh-lifecycle.md) | accepted для MD-05.1; timer заменён ADR 0011 | SQLite v4, общий жизненный цикл/lease, системная блокировка worker, durable паузы очереди; live executor и стартовая проверка/ручная кнопка остаются MD-05.2/06 |
 | [0011](0011-startup-only-refresh.md) | accepted по указанию владельца | Только одна автоматическая проверка при запуске приложения; заменяет планы фонового таймера в ADR 0003/0010. Ручная команда и ограничения ≥24 ч сохранены |
+| [0012](0012-validated-market-results.md) | accepted для MD-06 | SQLite v5, атомарный validated writer/receipt, чтение по политике и объяснимый резерв; executor остаётся MD-05.2 |
 
 Статус proposed не означает одобрение владельцем. Обязательная политика MARKET_DATA действует независимо от согласования деталей реализации.

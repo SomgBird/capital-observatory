@@ -22,7 +22,7 @@ def main(argv=None):
     commands.add_parser("init", help="Создать только схему справочника")
     commands.add_parser("list", help="Прочитать справочник из БД")
     commands.add_parser("market", help="Прочитать latest/daily/FX и источники из БД")
-    migration = commands.add_parser("migrate", help="Обновить v1/v2/v3→v4 с резервной копией")
+    migration = commands.add_parser("migrate", help="Обновить v1–v4→v5 с резервной копией")
     migration.add_argument("--apply", action="store_true", required=True)
     sync_status = commands.add_parser("sync-status", help="Прочитать сохранённое расписание, паузы и охват; без сети")
     sync_status.add_argument("--run", help="ID запуска для подробностей; без токена владения")
@@ -44,6 +44,16 @@ def main(argv=None):
     route.add_argument("--currency", default="")
     route.add_argument("--semantics", required=True)
     route.add_argument("--version", type=int)
+    resolved = commands.add_parser("market-resolve", help="Выбрать сохранённые наблюдения по политике; без сети")
+    resolved.add_argument("--scope", choices=("listing", "fx"), required=True)
+    resolved.add_argument("--target", required=True)
+    resolved.add_argument("--dataset", choices=("latest", "daily", "fx"), required=True)
+    resolved.add_argument("--unit", required=True)
+    resolved.add_argument("--currency", default="")
+    resolved.add_argument("--semantics", required=True)
+    selection = resolved.add_mutually_exclusive_group()
+    selection.add_argument("--version", type=int)
+    selection.add_argument("--run", help="Точный результат прежнего запуска")
     moex = commands.add_parser("moex-preview", help="Проверить сохранённый JSON MOEX без сети и записи в БД")
     moex.add_argument("source", type=Path)
     moex.add_argument("--listing", required=True, help="UUID существующего листинга MOEX")
@@ -77,6 +87,12 @@ def main(argv=None):
                 coordinator = RefreshCoordinator(catalog)
                 result = coordinator.run(options.run) if options.run else coordinator.status()
                 print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+            elif options.command == "market-resolve":
+                from capital_observatory.market_results import MarketResults
+                from capital_observatory.source_routing import RouteRequest
+                result = MarketResults(catalog).read(RouteRequest(options.scope, options.target, options.dataset,
+                    options.unit, options.currency, options.semantics), version=options.version, run_id=options.run)
+                print(json.dumps(asdict(result), ensure_ascii=False, indent=2, default=str))
             elif options.command in {"sources", "source-add", "sources-preview", "sources-apply", "source-resolve"}:
                 from capital_observatory.source_routing import SourceRouter, RouteRequest, configuration_from_json
                 router = SourceRouter(catalog)

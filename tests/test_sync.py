@@ -413,12 +413,12 @@ with Catalog(sys.argv[1]) as catalog:
         with Catalog(old) as c:
             with patch("capital_observatory.catalog.SCHEMA_V4", (*SCHEMA_V4, "INVALID DDL")):
                 with self.assertRaises(sqlite3.Error):
-                    c.migrate()
+                    c.migrate(target_version=4)
             self.assertEqual(c.schema_version, 3)
             tables = tuple(V1_COLUMNS) + tuple(V2_COLUMNS) + tuple(V3_COLUMNS)
             baseline = {t: list(c.db.execute(f'SELECT * FROM "{t}"')) for t in tables}
-            backup = c.migrate()
-            self.assertIsNone(c.migrate())
+            backup = c.migrate(target_version=4)
+            self.assertIsNone(c.migrate(target_version=4))
             self.assertEqual(c.schema_version, 4)
             for table in tables:
                 actual = list(c.db.execute(f'SELECT * FROM "{table}"'))
@@ -447,11 +447,11 @@ with Catalog(sys.argv[1]) as catalog:
                 return backup
             with patch.object(c, "backup", side_effect=race):
                 with self.assertRaises(CatalogError):
-                    c.migrate()
+                    c.migrate(target_version=4)
             self.assertEqual(c.schema_version, 3)
         v1 = self.root / "v1.sqlite3"
         create_v1(v1)
         with Catalog(v1) as c:
-            c.migrate()
+            c.migrate(target_version=4)
             self.assertEqual(c.schema_version, 4)
             self.assertEqual([r[0] for r in c.db.execute("SELECT version FROM schema_migration ORDER BY version")], [2, 3, 4])

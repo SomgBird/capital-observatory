@@ -1,7 +1,7 @@
 """Versioned, offline source configuration and request planning (MD-09 base).
 
 Resolution neither downloads nor selects stored observations. The coordinator
-will execute these plans; MD-06 will select/validate observations at read time.
+freezes these plans; market_results validates and selects stored observations.
 """
 from dataclasses import asdict, dataclass
 from datetime import datetime, UTC
@@ -155,6 +155,15 @@ class RoutePlan:
         if len(failures) >= len(self.candidates):
             raise RoutingError("source_unavailable", "Допустимые источники исчерпаны; сохранить прежние данные")
         return self.candidates[len(failures)]
+
+
+def plan_from_dict(value):
+    """Rehydrate the coordinator's immutable plan, without today's configuration."""
+    return RoutePlan(
+        value["configuration_version"], RouteRequest(**value["request"]),
+        value["policy_scope"], value["policy_target"], value["fallback_on"],
+        tuple(PreparedSource(**{**item, "mapping": SourceMapping(**item["mapping"])})
+              for item in value["candidates"]), tuple(value["warnings"]))
 
 
 def configuration_from_json(payload):

@@ -16,7 +16,7 @@
 python -m capital_observatory
 ```
 
-Запуск создаёт пустой `data/catalog.sqlite3` со схемой v4, без автоматического импорта и сетевых запросов. Существующие v1/v2/v3 открываются без скрытого upgrade; для рынка требуется минимум v2, для конфигурации источников — v3, для состояния coordinator — явная миграция до v4. В GUI доступны поиск каталога, темы Paper/Graphite, отдельные preview справочника и рыночного кэша, вкладки latest/daily/FX. Перед применением создаётся backup SQLite. Неизвестные даты, единицы цены, типы и ISIN не придумываются; полные длинные значения доступны в подсказках и CLI.
+Запуск создаёт пустой `data/catalog.sqlite3` со схемой v5, без автоматического импорта и сетевых запросов. Существующие v1–v4 открываются без скрытого upgrade; для рынка требуется минимум v2, для конфигурации источников — v3, coordinator — v4, проверенных результатов — v5. В GUI доступны поиск каталога, темы Paper/Graphite, отдельные preview справочника и рыночного кэша, вкладки latest/daily/FX и «Происхождение». Перед применением создаётся backup SQLite. Неизвестные даты, единицы цены, типы и ISIN не придумываются; полные длинные значения доступны в подсказках и CLI.
 
 Проверенная копия MD-02 с 28 инструментами/листингами, 140 quote fields и 54 сохранёнными курсами доступна локально:
 
@@ -33,7 +33,7 @@ python -m capital_observatory --db data/catalog.sqlite3 import path/to/legacy.js
 python -m capital_observatory --db data/catalog.sqlite3 list
 ```
 
-Миграция своей копии v1/v2/v3 до v4 и работа с сохранённым рыночным кэшем:
+Миграция своей копии v1–v4 до v5 и работа с сохранённым рыночным кэшем:
 
 ```powershell
 python -m capital_observatory --db data/catalog.sqlite3 migrate --apply
@@ -66,16 +66,17 @@ MD-05.1: сохранённый coordinator, общий lease/worker lock, пр�
 python -m capital_observatory --db data/md05-review/catalog.sqlite3 sync-status
 ```
 
-Qt показывает сохранённые даты успеха/попытки и результат. Production executor, безопасная запись MD-06, проверка при запуске и кнопка live refresh пока не подключены; MD-05 целиком не завершён. Подробности и проверка миграции на копии — [REFRESH_COORDINATOR](docs/REFRESH_COORDINATOR.md), [ADR 0010](docs/adr/0010-persistent-refresh-lifecycle.md).
+Qt показывает сохранённые даты успеха/попытки и результат. MD-06 добавляет безопасную запись результата, историю происхождения и выбор факта из БД по политике: [MARKET_RESULTS](docs/MARKET_RESULTS.md), [ADR 0012](docs/adr/0012-validated-market-results.md). CLI `market-resolve` выводит фактический источник, резерв, точные наблюдения и предупреждения; Qt «Происхождение» показывает попытки и причины. Production executor, одна проверка при запуске и кнопка live refresh остаются MD-05.2 после подтверждения прав источников; MD-05 целиком не завершён. Подробности coordinator — [REFRESH_COORDINATOR](docs/REFRESH_COORDINATOR.md).
 
-MD-09: сохранённые версии назначений и внешних ID, приоритет листинг → инструмент → тип, реестр возможностей и offline выбор источника доступны через `sources`, `sources-preview`, `sources-apply --apply`, `source-resolve`. [Формат и команды](docs/SOURCE_ROUTING.md), [ADR 0009](docs/adr/0009-versioned-source-routing.md). Настройка не обращается к API и не меняет котировки; Qt-редактор и фактическое переключение источника остаются в MD-05/06/08.
+MD-09: сохранённые версии назначений и внешних ID, приоритет листинг → инструмент → тип, реестр возможностей и offline выбор источника доступны через `sources`, `sources-preview`, `sources-apply --apply`, `source-resolve`. [Формат и команды](docs/SOURCE_ROUTING.md), [ADR 0009](docs/adr/0009-versioned-source-routing.md). Настройка не обращается к API и не меняет котировки; Qt-редактор и сетевое исполнение резерва остаются MD-08/MD-05.2.
 
 ```powershell
 python tools/check.py
 python tools/render_catalog.py
+python tools/render_market_results.py
 ```
 
-Тесты используют синтетические fixtures, временные SQLite и QSettings; сеть запрещена. Не требуют `.old_project`, личного JSON/XLSX или фиксированного пути Python. Рендер создаёт синтетические снимки Paper/Graphite в `artifacts/md01/` и `artifacts/md02/`; системные шрифты берутся локально, IBM Plex не включён в поставку.
+Тесты используют синтетические fixtures, временные SQLite и QSettings; сеть запрещена. Не требуют `.old_project`, личного JSON/XLSX или фиксированного пути Python. Рендер создаёт синтетические снимки Paper/Graphite в `artifacts/md01/`, `artifacts/md02/` и `artifacts/md06/`; системные шрифты берутся локально, IBM Plex не включён в поставку. Перенос v4→v5 на новую копию с восстановлением backup проверяется через `python tools/verify_market_results.py --source data/md05-review/catalog.sqlite3 --directory data/new-md06-review`.
 
 Отдельная opt-in проверка настоящего справочника в этом окружении:
 

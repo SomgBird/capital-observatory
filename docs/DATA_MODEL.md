@@ -1,6 +1,6 @@
 # Реализованная модель данных
 
-На 02.12.2026 реализованы MD-01, локальное хранилище MD-02 и базовая конфигурация MD-09 (схема v3). Все перечисленные таблицы общие и не имеют `portfolio_id`.
+На 02.12.2026 реализованы MD-01/02, базовая конфигурация MD-09, жизненный цикл MD-05.1 и проверенные результаты MD-06 (текущая схема v5). Все перечисленные таблицы общие и не имеют `portfolio_id`.
 
 | Таблица | Ключи и содержимое |
 |---|---|
@@ -56,4 +56,10 @@ Datasets: latest/daily/metadata/payments/fx. Mapping scope: listing/instrument/f
 | `sync_dataset_state` | PK task_key (SHA-256 канонического RouteRequest), последняя попытка/успех, observed_at, last_status, source_id, error_code |
 | `sync_provider_state` | PK adapter code; UTC next_allowed_at/circuit_until (или `infinity`), blocked, failures, requests, last_http_status, updated_at |
 
-Новая БД создаётся v4. Прежние v1/v2/v3 не обновляются при открытии; `migrate --apply` теперь явно доводит выбранную копию до v4 с backup. Старые данные не меняются. Миграция добавляет только начальный singleton без дат и статуса успеха. История run/task хранит полный снимок маршрута, поэтому текущие метаданные не изменяют уже созданное задание. Raw exception/credentials не сохраняются. JSON содержит идентификаторы/единицы, не финансовые float. Денежное хранилище осталось прежним TEXT/Decimal. [Контракт и ограничения](REFRESH_COORDINATOR.md).
+Миграция до v4 добавляет только начальный singleton без дат и статуса успеха. История run/task хранит полный снимок маршрута, поэтому текущие метаданные не изменяют уже созданное задание. Raw exception/credentials не сохраняются. JSON содержит идентификаторы/единицы, не финансовые float. Денежное хранилище осталось прежним TEXT/Decimal. [Контракт и ограничения](REFRESH_COORDINATOR.md).
+
+## Проверенные результаты MD-06 (v5)
+
+`market_result`: PK `(run_id, task_key)` и составной FK к `sync_task`; `source_id` FK фактического источника, `checked_at` UTC, `failures_json`, `observations_json`, `warnings_json`, nullable `correction_reason`. Одна неизменяемая запись на успешный task содержит точные post-merge значения/даты/ревизии (Decimal в JSON строками), необходимые для воспроизведения результата. Версия политики и полный mapping доступны через связанный `sync_task.plan_json`. `sync_task.source_id` теперь может быть разрешённым резервом; success/receipt/merge пишутся одной транзакцией.
+
+Новая БД создаётся v5. Прежние v1–v4 открываются без скрытого upgrade; явный `migrate --apply` создаёт backup и доводит выбранную копию до v5. Миграция v5 добавляет только пустую таблицу, без наблюдений, назначений и выдуманного успеха. Latest остаётся ограниченным хранилищем по полям; receipt относится к аудиту заданий, а не внутридневному ценовому ряду. Чтение текущего выбора и конкретного run — [MARKET_RESULTS](MARKET_RESULTS.md); решение/границы — [ADR 0012](adr/0012-validated-market-results.md).

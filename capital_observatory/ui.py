@@ -137,6 +137,14 @@ class CatalogWindow(QMainWindow):
                 table.setColumnWidth(index, width)
         for index, width in enumerate((280, 110, 220, 140, 240, 230)):
             self.fx_table.setColumnWidth(index, width)
+        self.result_table = make_table(["Листинг / пара", "Набор / политика", "Назначен", "Получен от",
+                                        "Результат / резерв", "Проверено", "Подробности"])
+        self.result_table.setAccessibleName("Происхождение результатов проверки")
+        for index, width in enumerate((220, 150, 200, 200, 220, 240, 420)):
+            self.result_table.setColumnWidth(index, width)
+        self.tabs.addTab(self.result_table, "Происхождение")
+        self.tabs.setTabEnabled(self.tabs.indexOf(self.result_table), catalog.schema_version >= 5)
+        self.tabs.setTabToolTip(self.tabs.indexOf(self.result_table), "История проверок и источников; требуется схема v5")
         layout.addWidget(self.tabs, 2)
         self.preview_status = QLabel("Импорт: выберите исходный файл для предпросмотра. Позиции и деньги не переносятся.")
         self.preview_status.setWordWrap(True)
@@ -198,6 +206,18 @@ class CatalogWindow(QMainWindow):
         store = MarketStore(self.catalog)
         sources = {item.id: item.name for item in store.sources()}
         listings = {item.id: f"{item.venue}/{item.board}/{item.symbol}" for item in self.catalog.listings()}
+        if self.catalog.schema_version >= 5:
+            from capital_observatory.market_results import MarketResults
+            labels = {"updated": "сохранено", "unchanged": "без новых данных", "error": "ошибка",
+                      "pending": "ожидает", "interrupted": "прервано"}
+            fill_table(self.result_table, [(
+                listings.get(r["request"]["target"], r["request"]["target"]),
+                f"{r['request']['dataset']} / v{r['configuration_version']}",
+                sources.get(r["selected_source_id"]), sources.get(r["actual_source_id"]),
+                labels[r["status"]] + (" / резерв: временная недоступность" if r["fallback_reason"] else ""),
+                local_time(datetime.fromisoformat(r["finished_at"])) if r["finished_at"] else None,
+                "; ".join([r["error_code"] or "", *r["warnings"]]).strip("; ") or "—"
+            ) for r in MarketResults(self.catalog).history()])
         latest = store.latest()
         latest_rows, daily_rows = [], []
         for item in latest:

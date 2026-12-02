@@ -13,7 +13,7 @@ import re
 import sqlite3
 from uuid import UUID, uuid4
 
-from capital_observatory.migrations import SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_VERSION, V1_COLUMNS, V2_COLUMNS, V3_COLUMNS, V4_COLUMNS
+from capital_observatory.migrations import SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_VERSION, V1_COLUMNS, V2_COLUMNS, V3_COLUMNS, V4_COLUMNS, V5_COLUMNS
 
 
 class CatalogError(ValueError):
@@ -163,7 +163,8 @@ class Catalog:
                         self._apply_market_schema()
                         self._apply_source_schema()
                         self._apply_sync_schema()
-            elif version not in (1, 2, 3, SCHEMA_VERSION):
+                        self._apply_result_schema()
+            elif version not in (1, 2, 3, 4, SCHEMA_VERSION):
                 raise CatalogError(f"Неподдерживаемая версия схемы: {version}")
             self._check_schema()
         except Exception:
@@ -184,7 +185,7 @@ class Catalog:
         return self.db.execute("PRAGMA user_version").fetchone()[0]
 
     def _check_schema(self):
-        if self.schema_version not in (1, 2, 3, SCHEMA_VERSION):
+        if self.schema_version not in (1, 2, 3, 4, SCHEMA_VERSION):
             raise CatalogError("Неподдерживаемая версия схемы")
         columns = dict(V1_COLUMNS)
         if self.schema_version >= 2:
@@ -193,6 +194,8 @@ class Catalog:
             columns.update(V3_COLUMNS)
         if self.schema_version >= 4:
             columns.update(V4_COLUMNS)
+        if self.schema_version >= 5:
+            columns.update(V5_COLUMNS)
         for table, expected in columns.items():
             actual = [row[1] for row in self.db.execute(f"PRAGMA table_info({table})")]
             if actual != expected.split():
@@ -219,13 +222,20 @@ class Catalog:
                         ("persistent refresh coordinator", datetime.now(UTC).isoformat(timespec="microseconds")))
         self.db.execute("PRAGMA user_version = 4")
 
+    def _apply_result_schema(self):
+        for statement in SCHEMA_V5:
+            self.db.execute(statement)
+        self.db.execute("INSERT INTO schema_migration VALUES (5, ?, ?)",
+                        ("validated market results", datetime.now(UTC).isoformat(timespec="microseconds")))
+        self.db.execute("PRAGMA user_version = 5")
+
     def _database_version(self):
         # Includes observations/configuration, not only catalogue rows.
         return (self.schema_version, hashlib.sha256("\n".join(self.db.iterdump()).encode("utf-8")).hexdigest())
 
     def migrate(self, *, target_version=SCHEMA_VERSION):
         """Explicit additive upgrade with backup; never silently upgrade on open."""
-        if target_version not in (2, 3, 4) or target_version < self.schema_version:
+        if target_version not in (2, 3, 4, 5) or target_version < self.schema_version:
             raise CatalogError("Неподдерживаемая версия для миграции")
         if self.schema_version == target_version:
             return None
@@ -245,6 +255,8 @@ class Catalog:
                     self._apply_source_schema()
                 if self.schema_version == 3 and target_version >= 4:
                     self._apply_sync_schema()
+                if self.schema_version == 4 and target_version >= 5:
+                    self._apply_result_schema()
             self._check_schema()
         return backup
 

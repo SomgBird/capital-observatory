@@ -16,7 +16,7 @@ from uuid import uuid4
 from capital_observatory.catalog import CatalogError
 from capital_observatory.market_data import timestamp
 from capital_observatory.request_queue import ProviderState, RequestQueue
-from capital_observatory.source_routing import RouteRequest, RoutingError, SourceRouter
+from capital_observatory.source_routing import RouteRequest, RoutingError, SourceRouter, plan_from_dict
 
 
 DAY = timedelta(hours=24)
@@ -261,16 +261,19 @@ class RefreshCoordinator:
                 groups.setdefault(key, []).append(task)
             return tuple((key, tuple(tasks)) for key, tasks in sorted(groups.items()))
 
-    def record(self, token, key, *, status, source_id=None, observed_at=None, error_code=None, apply=None):
+    def record(self, token, key, *, status, source_id=None, observed_at=None, error_code=None, apply=None,
+               failures=()):
         """Commit a validated dataset and its status atomically under the lease.
 
         apply(db) must use this transaction, without network or nested commit.
-        The MD-06 executor will supply it; 'updated' without a writer is rejected.
+        MarketResults supplies it; 'updated' without a writer is rejected.
+        A writer may return 'unchanged' after a validated idempotent merge.
         'unchanged' means a validated provider check, never an empty/malformed reply.
         """
         if status not in {"updated", "unchanged", "error"}:
             raise SyncError("Недопустимый результат набора")
-        if (status == "updated") != callable(apply):
+        if (status == "updated" and not callable(apply)) or (apply is not None and
+                (not callable(apply) or status == "error")):
             raise SyncError("updated требует атомарную запись проверенных наблюдений")
         if (status == "error") != bool(error_code):
             raise SyncError("Ошибка требует кода; успех не может содержать ошибку")
@@ -281,13 +284,16 @@ class RefreshCoordinator:
             task = self.db.execute("SELECT * FROM sync_task WHERE run_id=? AND task_key=?", (run["id"], key)).fetchone()
             if task is None or task["status"] != "pending":
                 raise SyncError("Набор отсутствует или уже завершён")
-            primary = json.loads(task["plan_json"])["candidates"][0]["source_id"]
-            if source_id is not None and source_id != primary or status != "error" and source_id is None:
-                raise SyncError("Результат должен принадлежать зафиксированному основному источнику")
+            plan = plan_from_dict(json.loads(task["plan_json"]))
+            selected = plan.select(failures)
+            if source_id is not None and source_id != selected.source_id or status != "error" and source_id is None:
+                raise SyncError("Результат должен принадлежать разрешённому зафиксированному источнику")
             if observed_at is not None and _date(observed) > now:
                 raise SyncError("Наблюдение из будущего")
             if apply:
-                apply(self.db)
+                applied_status = apply(self.db)
+                if applied_status in ("updated", "unchanged"):
+                    status = applied_status
                 self._owned(token, self._now())
             finished = timestamp(self._now())
             self.db.execute("UPDATE sync_task SET status=?,error_code=?,source_id=?,finished_at=?,observed_at=? "

@@ -12,7 +12,7 @@ from uuid import UUID
 
 from capital_observatory.catalog import Catalog, CatalogError, decimal_text, valid_isin
 from capital_observatory.__main__ import main
-from capital_observatory.migrations import V1_COLUMNS, V2_COLUMNS, V3_COLUMNS, V4_COLUMNS
+from capital_observatory.migrations import V1_COLUMNS, V2_COLUMNS, V3_COLUMNS, V4_COLUMNS, V5_COLUMNS
 
 
 FIXTURE = Path(__file__).parent / "fixtures/catalog_legacy.json"
@@ -41,7 +41,7 @@ class CatalogTests(unittest.TestCase):
 
     def test_schema_is_minimal_and_open_does_not_reset_data(self):
         tables = {row[0] for row in self.catalog.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        self.assertEqual(tables, set(V1_COLUMNS) | set(V2_COLUMNS) | set(V3_COLUMNS) | set(V4_COLUMNS))
+        self.assertEqual(tables, set(V1_COLUMNS) | set(V2_COLUMNS) | set(V3_COLUMNS) | set(V4_COLUMNS) | set(V5_COLUMNS))
         item = self.catalog.add_instrument("Инструмент")
         with Catalog(self.path, create=True) as reopened:
             self.assertEqual(reopened.instruments(), (item,))

@@ -67,6 +67,32 @@ class CatalogUiTests(unittest.TestCase):
         self.assertIsNone(self.window.preview)
         self.assertIn("не выполнен", self.window.preview_status.text())
 
+    def test_result_provenance_fallback_and_error_read_without_writes(self):
+        from tests import test_market_results as result_tests
+        case = result_tests.MarketResultTests()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        case.commit(case.result(case.b, failures=("temporary_unavailable",)))
+        run = case.start()
+        case.results.reject(run.token, case.request(), "schema")
+        case.coordinator.finish(run.token)
+        baseline = case.path.read_bytes()
+        window = CatalogWindow(case.catalog, settings=self.settings)
+        self.addCleanup(window.close)
+        window.tabs.setCurrentWidget(window.result_table)
+        for theme, width in (("Paper", 720), ("Graphite", 1280)):
+            window.theme.setCurrentText(theme)
+            window.resize(width, 820)
+            window.show()
+            self.app.processEvents()
+            self.assertEqual(window.result_table.rowCount(), 2)
+            cells = [window.result_table.item(r, c).text() for r in range(2) for c in range(7)]
+            self.assertIn("test-b", cells)
+            self.assertIn("schema", cells)
+            self.assertTrue(any("резерв: временная недоступность" in c for c in cells))
+            self.assertLessEqual(window.tabs.width(), window.width())
+        self.assertEqual(case.path.read_bytes(), baseline)
+
     def test_sync_footer_reads_saved_success_and_partial_without_starting_work(self):
         with self.catalog.transaction():
             self.catalog.db.execute("UPDATE sync_state SET last_success_at='2026-12-01T10:00:00.000000+00:00',"

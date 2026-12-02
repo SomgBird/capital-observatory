@@ -1,6 +1,6 @@
 """Additive schemas for local observations, routing and refresh coordination."""
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 QUOTE_FIELDS = ("price", "accrued_interest", "face_value", "yield_pct", "turnover", "lot_size")
 QUOTE_COLUMNS = """
     source_id TEXT NOT NULL REFERENCES data_source(id) ON DELETE RESTRICT,
@@ -145,4 +145,19 @@ V4_COLUMNS = {
     "sync_task": "run_id task_key request_json plan_json status error_code source_id finished_at observed_at",
     "sync_dataset_state": "task_key last_attempt_at last_success_at observed_at last_status source_id error_code",
     "sync_provider_state": "provider next_allowed_at circuit_until blocked failures requests last_http_status updated_at",
+}
+
+# One immutable selection receipt per successful task, not a quote polling log.
+SCHEMA_V5 = (
+    """CREATE TABLE market_result (
+        run_id TEXT NOT NULL, task_key TEXT NOT NULL,
+        source_id TEXT NOT NULL REFERENCES data_source(id),
+        checked_at TEXT NOT NULL, failures_json TEXT NOT NULL,
+        observations_json TEXT NOT NULL, warnings_json TEXT NOT NULL,
+        correction_reason TEXT,
+        PRIMARY KEY(run_id,task_key),
+        FOREIGN KEY(run_id,task_key) REFERENCES sync_task(run_id,task_key))""",
+)
+V5_COLUMNS = {
+    "market_result": "run_id task_key source_id checked_at failures_json observations_json warnings_json correction_reason",
 }
