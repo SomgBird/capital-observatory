@@ -223,7 +223,18 @@ class CatalogWindow(QMainWindow):
         imports = store.imports()
         imported = local_time(datetime.fromisoformat(imports[-1]["imported_at"])) if imports else "нет"
         status = "Сохранённые данные; актуальность не подтверждена" if latest or store.fx_rates() else "Рыночных данных нет"
-        self.footer.setText(f"{status}. Локальный импорт: {imported}. Последнее успешное обновление: нет — синхронизация ещё не подключена. Дата получения не является датой цены.")
+        sync = "Последнее успешное обновление: нет — синхронизация ещё не подключена."
+        if self.catalog.schema_version >= 4:
+            from capital_observatory.sync import RefreshCoordinator
+            state = RefreshCoordinator(self.catalog).status()
+            labels = {"never": "не выполнялось", "running": "обновляется", "success": "успешно",
+                      "partial": "частично", "error": "ошибка", "interrupted": "прервано"}
+            def date_label(value):
+                return local_time(datetime.fromisoformat(value)) if value else "нет"
+            sync = (f"Последнее успешное обновление: {date_label(state['last_success_at'])}. "
+                    f"Попытка: {date_label(state['last_attempt_at'])}; {labels[state['last_status']]}. "
+                    "Сетевая синхронизация ещё не подключена.")
+        self.footer.setText(f"{status}. Локальный импорт: {imported}. {sync} Дата получения не является датой цены.")
 
     def choose_market_file(self):
         path, _ = QFileDialog.getOpenFileName(self, "Сохранённый legacy-кэш", "", "JSON (*.json)")

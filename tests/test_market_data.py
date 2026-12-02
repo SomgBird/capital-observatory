@@ -222,7 +222,8 @@ class MarketTests(unittest.TestCase):
             self.store.save(disabled.id, latest=(self.quote(),))
         self.assertEqual(self.store.imports(), ())
         tables = {row[0] for row in self.catalog.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        self.assertTrue(tables.isdisjoint({"sync_state", "portfolio", "ledger_entry"}))
+        self.assertTrue(tables.isdisjoint({"portfolio", "ledger_entry"}))
+        self.assertIsNone(self.catalog.db.execute("SELECT last_success_at FROM sync_state").fetchone()[0])
 
 
 def timezone_moscow():

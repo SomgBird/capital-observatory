@@ -1,6 +1,6 @@
-"""Additive schemas v2/v3: local observations and source routing, no coordinator."""
+"""Additive schemas for local observations, routing and refresh coordination."""
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 QUOTE_FIELDS = ("price", "accrued_interest", "face_value", "yield_pct", "turnover", "lot_size")
 QUOTE_COLUMNS = """
     source_id TEXT NOT NULL REFERENCES data_source(id) ON DELETE RESTRICT,
@@ -105,4 +105,44 @@ V3_COLUMNS = {
     "source_mapping": "version source_id dataset scope target external_id venue board market unit currency semantics",
     "source_policy": "version scope target dataset enabled fallback_on",
     "source_policy_member": "version scope target dataset priority source_id",
+}
+
+SCHEMA_V4 = (
+    """CREATE TABLE sync_run (
+        id TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE,
+        trigger TEXT NOT NULL CHECK(trigger IN ('automatic','manual','backfill')),
+        configuration_version INTEGER NOT NULL, started_at TEXT NOT NULL,
+        finished_at TEXT, lease_until TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('running','success','partial','error','interrupted')))
+    """,
+    """CREATE TABLE sync_state (
+        id INTEGER PRIMARY KEY CHECK(id=1), last_attempt_at TEXT, last_finished_at TEXT,
+        last_success_at TEXT, last_status TEXT NOT NULL,
+        next_auto_due_at TEXT, active_run_id TEXT REFERENCES sync_run(id),
+        last_manual_at TEXT)
+    """,
+    "INSERT INTO sync_state VALUES (1,NULL,NULL,NULL,'never',NULL,NULL,NULL)",
+    """CREATE TABLE sync_task (
+        run_id TEXT NOT NULL REFERENCES sync_run(id), task_key TEXT NOT NULL,
+        request_json TEXT NOT NULL, plan_json TEXT,
+        status TEXT NOT NULL CHECK(status IN ('pending','updated','unchanged','error','interrupted')),
+        error_code TEXT, source_id TEXT REFERENCES data_source(id),
+        finished_at TEXT, observed_at TEXT,
+        PRIMARY KEY(run_id,task_key))""",
+    """CREATE TABLE sync_dataset_state (
+        task_key TEXT PRIMARY KEY, last_attempt_at TEXT NOT NULL,
+        last_success_at TEXT, observed_at TEXT, last_status TEXT NOT NULL,
+        source_id TEXT REFERENCES data_source(id), error_code TEXT)""",
+    """CREATE TABLE sync_provider_state (
+        provider TEXT PRIMARY KEY, next_allowed_at TEXT, circuit_until TEXT,
+        blocked INTEGER NOT NULL CHECK(blocked IN (0,1)),
+        failures INTEGER NOT NULL CHECK(failures>=0), requests INTEGER NOT NULL CHECK(requests>=0),
+        last_http_status INTEGER, updated_at TEXT NOT NULL)""",
+)
+V4_COLUMNS = {
+    "sync_run": "id token trigger configuration_version started_at finished_at lease_until status",
+    "sync_state": "id last_attempt_at last_finished_at last_success_at last_status next_auto_due_at active_run_id last_manual_at",
+    "sync_task": "run_id task_key request_json plan_json status error_code source_id finished_at observed_at",
+    "sync_dataset_state": "task_key last_attempt_at last_success_at observed_at last_status source_id error_code",
+    "sync_provider_state": "provider next_allowed_at circuit_until blocked failures requests last_http_status updated_at",
 }

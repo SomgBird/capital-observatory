@@ -22,8 +22,10 @@ def main(argv=None):
     commands.add_parser("init", help="Создать только схему справочника")
     commands.add_parser("list", help="Прочитать справочник из БД")
     commands.add_parser("market", help="Прочитать latest/daily/FX и источники из БД")
-    migration = commands.add_parser("migrate", help="Обновить v1/v2→v3 с резервной копией")
+    migration = commands.add_parser("migrate", help="Обновить v1/v2/v3→v4 с резервной копией")
     migration.add_argument("--apply", action="store_true", required=True)
+    sync_status = commands.add_parser("sync-status", help="Прочитать сохранённое расписание, паузы и охват; без сети")
+    sync_status.add_argument("--run", help="ID запуска для подробностей; без токена владения")
     commands.add_parser("sources", help="Прочитать конфигурацию и возможности источников без сети")
     add_source = commands.add_parser("source-add", help="Зарегистрировать реализованный API; доступ остаётся unverified")
     add_source.add_argument("code")
@@ -70,6 +72,11 @@ def main(argv=None):
                 print(json.dumps({"instruments": [asdict(i) for i in catalog.instruments()],
                                   "listings": [asdict(i) for i in catalog.listings()]},
                                  ensure_ascii=False, indent=2, default=str))
+            elif options.command == "sync-status":
+                from capital_observatory.sync import RefreshCoordinator
+                coordinator = RefreshCoordinator(catalog)
+                result = coordinator.run(options.run) if options.run else coordinator.status()
+                print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
             elif options.command in {"sources", "source-add", "sources-preview", "sources-apply", "source-resolve"}:
                 from capital_observatory.source_routing import SourceRouter, RouteRequest, configuration_from_json
                 router = SourceRouter(catalog)
@@ -101,7 +108,9 @@ def main(argv=None):
                                   "daily": [asdict(item) for item in store.daily()],
                                   "fx": [asdict(item) for item in store.fx_rates()],
                                   "local_imports": store.imports(),
-                                  "last_sync_success_at": None}, ensure_ascii=False, indent=2, default=str))
+                                  "last_sync_success_at": catalog.db.execute(
+                                      "SELECT last_success_at FROM sync_state WHERE id=1").fetchone()[0]
+                                  if catalog.schema_version >= 4 else None}, ensure_ascii=False, indent=2, default=str))
             elif options.command == "moex-preview":
                 from capital_observatory.moex import MAX_BYTES, parse_snapshot
                 listing = next((item for item in catalog.listings() if item.id == options.listing), None)

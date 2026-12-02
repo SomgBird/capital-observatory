@@ -7,7 +7,7 @@ import unittest
 
 from capital_observatory.request_queue import (
     ProviderHttpError, ProviderNetworkError, ProviderPolicy, ProviderUnavailable,
-    RequestJob, RequestQueue, retry_after_seconds,
+    RequestJob, RequestQueue, ProviderState, retry_after_seconds,
 )
 
 
@@ -36,6 +36,22 @@ def queue(clock, policies=None, **kwargs):
 
 
 class QueueTests(unittest.TestCase):
+    def test_persistence_wait_does_not_shorten_dispatch_interval(self):
+        clock, calls = FakeClock(), []
+        class Store:
+            delayed = False
+
+            def load(self, provider, monotonic, utc_now):
+                return ProviderState()
+
+            def save(self, provider, state, monotonic, utc_now):
+                if not self.delayed:
+                    self.delayed = True
+                    clock.sleep(2)
+        q = queue(clock, state_store=Store())
+        q.run([RequestJob("a", str(n), lambda _: calls.append(clock.seconds)) for n in range(2)])
+        self.assertEqual(calls, [2, 3])
+
     def test_rate_limit_dedup_and_fresh_batch_same_key(self):
         clock, calls = FakeClock(), []
         q = queue(clock)

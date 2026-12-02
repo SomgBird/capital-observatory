@@ -310,9 +310,9 @@ class RoutingMigrationTests(unittest.TestCase):
                 with self.assertRaises(RoutingError):
                     SourceRouter(old)
             with Catalog(copy) as migrated:
-                backup = migrated.migrate()
+                backup = migrated.migrate(target_version=3)
                 self.assertEqual(migrated.schema_version, 3)
-                self.assertIsNone(migrated.migrate())
+                self.assertIsNone(migrated.migrate(target_version=3))
                 market_values = MarketStore(migrated).latest()
                 with Catalog(backup) as restored:
                     self.assertEqual(restored._database_version(), original)
@@ -331,7 +331,7 @@ class RoutingMigrationTests(unittest.TestCase):
                 before = catalog._database_version()
                 with patch("capital_observatory.catalog.SCHEMA_V3", SCHEMA_V3[:1] + ("INVALID SQL",)):
                     with self.assertRaises(sqlite3.Error):
-                        catalog.migrate()
+                        catalog.migrate(target_version=3)
                 self.assertEqual(catalog._database_version(), before)
                 original_backup = catalog.backup
                 def concurrent_write():
@@ -341,9 +341,9 @@ class RoutingMigrationTests(unittest.TestCase):
                     return backup
                 with patch.object(catalog, "backup", side_effect=concurrent_write):
                     with self.assertRaisesRegex(CatalogError, "после резервной копии"):
-                        catalog.migrate()
+                        catalog.migrate(target_version=3)
                 self.assertEqual(catalog.schema_version, 2)
-                catalog.migrate()
+                catalog.migrate(target_version=3)
                 self.assertEqual(catalog.schema_version, 3)
 
     def test_v1_to_v3_in_one_explicit_transaction(self):
@@ -351,7 +351,7 @@ class RoutingMigrationTests(unittest.TestCase):
             path = Path(tmp) / "v1.sqlite3"
             create_v1(path)
             with Catalog(path) as catalog:
-                backup = catalog.migrate()
+                backup = catalog.migrate(target_version=3)
                 self.assertEqual(catalog.schema_version, 3)
                 self.assertEqual([r[0] for r in catalog.db.execute("SELECT version FROM schema_migration ORDER BY version")], [2, 3])
                 with Catalog(backup) as prior:

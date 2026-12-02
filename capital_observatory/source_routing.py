@@ -361,30 +361,33 @@ class SourceRouter:
     def resolve(self, request, *, version=None):
         with self.catalog.transaction(write=False):
             config = self._configuration(version)
-            instrument, listing = self._context(request.scope, request.target, request.dataset)
-            keys = [(request.scope, request.target)]
-            if listing:
-                keys.append(("instrument", instrument.id))
-            if instrument:
-                keys.append(("kind", instrument.kind))
-            policy = next((p for key in keys for p in config.policies
-                           if (p.scope, p.target) == key and p.dataset == request.dataset), None)
-            if policy is None:
-                raise RoutingError("unassigned", "Источник не назначен; произвольного выбора нет")
-            if not policy.enabled:
-                raise RoutingError("disabled", "Назначение отключено; наследование заблокировано")
-            candidates, warnings = [], []
-            for source_id in policy.sources:
-                mapping = next((m for m in config.mappings if (m.source_id, m.scope, m.target, m.dataset)
-                                == (source_id, request.scope, request.target, request.dataset)), None)
-                if mapping is None:
-                    raise RoutingError("mapping_missing", "Нет явного внешнего ID для источника/набора/цели")
-                candidate = self._mapping(mapping)
-                if candidate.access_status == "disabled":
-                    raise RoutingError("access_disabled", "Источник отключён; резерв не обходит ограничение")
-                if (mapping.unit, mapping.currency, mapping.semantics) != (request.unit, request.currency, request.semantics):
-                    raise RoutingError("incompatible", "Единица/валюта/смысл данных не совпадают с запросом")
-                candidates.append(candidate)
-                warnings.append(f"{candidate.adapter_code}: {candidate.access_status}; только offline план")
-            return RoutePlan(config.base_version, request, policy.scope, policy.target,
-                             policy.fallback_on, tuple(candidates), tuple(warnings))
+            return self._resolve(request, config)
+
+    def _resolve(self, request, config):
+        instrument, listing = self._context(request.scope, request.target, request.dataset)
+        keys = [(request.scope, request.target)]
+        if listing:
+            keys.append(("instrument", instrument.id))
+        if instrument:
+            keys.append(("kind", instrument.kind))
+        policy = next((p for key in keys for p in config.policies
+                       if (p.scope, p.target) == key and p.dataset == request.dataset), None)
+        if policy is None:
+            raise RoutingError("unassigned", "Источник не назначен; произвольного выбора нет")
+        if not policy.enabled:
+            raise RoutingError("disabled", "Назначение отключено; наследование заблокировано")
+        candidates, warnings = [], []
+        for source_id in policy.sources:
+            mapping = next((m for m in config.mappings if (m.source_id, m.scope, m.target, m.dataset)
+                            == (source_id, request.scope, request.target, request.dataset)), None)
+            if mapping is None:
+                raise RoutingError("mapping_missing", "Нет явного внешнего ID для источника/набора/цели")
+            candidate = self._mapping(mapping)
+            if candidate.access_status == "disabled":
+                raise RoutingError("access_disabled", "Источник отключён; резерв не обходит ограничение")
+            if (mapping.unit, mapping.currency, mapping.semantics) != (request.unit, request.currency, request.semantics):
+                raise RoutingError("incompatible", "Единица/валюта/смысл данных не совпадают с запросом")
+            candidates.append(candidate)
+            warnings.append(f"{candidate.adapter_code}: {candidate.access_status}; только offline план")
+        return RoutePlan(config.base_version, request, policy.scope, policy.target,
+                         policy.fallback_on, tuple(candidates), tuple(warnings))

@@ -55,6 +55,7 @@ coverage.xml
 *.bak
 *.tmp
 *.lock.tmp
+*.refresh.lock
 
 # Optional web frontend/build tooling from the roadmap; lockfiles stay tracked.
 node_modules/

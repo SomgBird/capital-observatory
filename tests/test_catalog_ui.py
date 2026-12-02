@@ -67,6 +67,18 @@ class CatalogUiTests(unittest.TestCase):
         self.assertIsNone(self.window.preview)
         self.assertIn("не выполнен", self.window.preview_status.text())
 
+    def test_sync_footer_reads_saved_success_and_partial_without_starting_work(self):
+        with self.catalog.transaction():
+            self.catalog.db.execute("UPDATE sync_state SET last_success_at='2026-12-01T10:00:00.000000+00:00',"
+                                    "last_attempt_at='2026-12-02T11:00:00.000000+00:00',last_status='partial'")
+        before = self.catalog.path.read_bytes()
+        self.window.reload()
+        self.assertIn("01.12.2026 13:00:00 МСК", self.window.footer.text())
+        self.assertIn("02.12.2026 14:00:00 МСК", self.window.footer.text())
+        self.assertIn("частично", self.window.footer.text())
+        self.assertIn("синхронизация ещё не подключена", self.window.footer.text())
+        self.assertEqual(self.catalog.path.read_bytes(), before)
+
     def test_stale_preview_does_not_import(self):
         self.window.load_preview(Path(__file__).parent / "fixtures/catalog_legacy.json")
         self.catalog.add_instrument("Конкурентная запись")

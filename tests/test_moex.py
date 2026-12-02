@@ -168,7 +168,7 @@ class MoexContractTests(unittest.TestCase):
             accrued = next(q.quote for q in store.latest() if q.quote.field == "accrued_interest")
             self.assertEqual(accrued.value, 0)
             self.assertEqual(len(store.daily()), 0)
-            self.assertEqual(catalog.schema_version, 3)
+            self.assertEqual(catalog.schema_version, 4)
 
 
     def test_cli_preview_is_read_only_and_reports_errors(self):

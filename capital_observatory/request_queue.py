@@ -1,7 +1,7 @@
-"""Process-local, single-worker request queue. No scheduler or database writes.
+"""Single-worker request queue with optional durable state hooks. No scheduler.
 
-Use one instance for all providers/tasks in a worker. Persistent cycle/lease
-coordination belongs to MD-05. Callbacks must implement their bounded timeout.
+Use one instance for all providers/tasks in a worker. MD-05 binds persistence
+and fencing; standalone adapters stay process-local. Callbacks own timeouts.
 """
 from dataclasses import dataclass, replace
 from datetime import datetime, UTC
@@ -115,7 +115,8 @@ def retry_after_seconds(value, now):
 
 class RequestQueue:
     def __init__(self, policies, *, monotonic=time.monotonic, utc_now=lambda: datetime.now(UTC),
-                 sleep=time.sleep, jitter=lambda: random.uniform(0.5, 1.5), max_wait_seconds=60):
+                 sleep=time.sleep, jitter=lambda: random.uniform(0.5, 1.5), max_wait_seconds=60,
+                 state_store=None):
         if (isinstance(max_wait_seconds, bool) or not isinstance(max_wait_seconds, (int, float))
                 or not math.isfinite(max_wait_seconds) or max_wait_seconds < 0):
             raise ValueError("Invalid queue wait budget")
@@ -125,6 +126,9 @@ class RequestQueue:
         self.policies = dict(policies)
         self._states = {p: ProviderState() for p in policies}
         self.monotonic, self.utc_now, self.sleep, self.jitter = monotonic, utc_now, sleep, jitter
+        self.state_store = state_store
+        if state_store is not None:
+            self._states = {p: state_store.load(p, monotonic(), utc_now()) for p in policies}
         self.max_wait_seconds = max_wait_seconds
         self._lock = threading.Lock()
         self._condition = threading.Condition(self._lock)
@@ -140,6 +144,11 @@ class RequestQueue:
         """Explicit operator action after resolving access; never called on retry."""
         with self._lock:
             self._states[provider].blocked = False
+            self._persist(provider)
+
+    def _persist(self, provider):
+        if self.state_store is not None:
+            self.state_store.save(provider, replace(self._states[provider]), self.monotonic(), self.utc_now())
 
     def run(self, jobs):
         """Deduplicate (provider,key) for this batch, preserve result order.
@@ -180,6 +189,13 @@ class RequestQueue:
                 self._runner_thread = threading.get_ident()
             try:
                 self._drain()
+            except Exception as error:
+                # Persistence/fencing failures abort the queue, never allow I/O
+                # with an unsaved deadline or leave concurrent waiters stranded.
+                with self._condition:
+                    for handle in self._pending[:]:
+                        self._finish(handle, error=error)
+                raise
             finally:
                 with self._condition:
                     self._running = False
@@ -227,13 +243,16 @@ class RequestQueue:
                     handle.attempts += 1
                     state.requests += 1
                     state.next_allowed = now + policy.interval_seconds
+                    self._persist(job.provider)
             if sleep_delay is not None:
                 self.sleep(sleep_delay)  # virtual clock in offline tests
                 continue
+            dispatched_at = self.monotonic()
             try:
                 value = job.operation(policy.timeout_seconds)
             except Exception as error:
                 with self._condition:
+                    state.next_allowed = max(state.next_allowed, dispatched_at + policy.interval_seconds)
                     state.last_error = str(error)
                     state.last_http_status = error.status if isinstance(error, ProviderHttpError) else None
                     temporary = (isinstance(error, (ProviderNetworkError, TimeoutError))
@@ -258,11 +277,17 @@ class RequestQueue:
                             state.failures = 0
                         if handle.attempts < policy.max_attempts and state.circuit_until <= self.monotonic():
                             handle.retry_at = state.next_allowed
+                            self._persist(job.provider)
                             continue
+                    self._persist(job.provider)
                     self._finish(handle, error=error)
             else:
                 with self._condition:
+                    # Saving the pre-request deadline can wait on SQLite. Keep
+                    # spacing measured from actual dispatch, not before that wait.
+                    state.next_allowed = max(state.next_allowed, dispatched_at + policy.interval_seconds)
                     state.failures = 0
                     state.last_error = None
                     state.last_http_status = None
+                    self._persist(job.provider)
                     self._finish(handle, value=value)
