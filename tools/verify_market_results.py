@@ -35,10 +35,10 @@ def main(argv=None):
     tables = (*V1_COLUMNS, *V2_COLUMNS, *V3_COLUMNS, *V4_COLUMNS)
     with Catalog(copied) as catalog:
         baseline = rows(catalog.db, tables)
-        backup = catalog.migrate()
+        backup = catalog.migrate(target_version=5)
         actual = rows(catalog.db, tables)
         actual["schema_migration"] = [r for r in actual["schema_migration"] if r[0] < 5]
-        if actual != baseline or catalog.migrate() is not None:
+        if actual != baseline or catalog.migrate(target_version=5) is not None:
             raise RuntimeError("Old rows changed or migration not idempotent")
         if catalog.db.execute("PRAGMA integrity_check").fetchone()[0] != "ok" or catalog.db.execute("PRAGMA foreign_key_check").fetchall():
             raise RuntimeError("Integrity check failed")

@@ -50,8 +50,8 @@ class _NoRedirect(HTTPRedirectHandler):
 class HttpTransport:
     """One bounded GET, no retries. MoexAdapter uses the shared request queue.
 
-    Not called by startup, UI or local database reads. Constructor injection
-    permits network-free contract tests. Do not use for authenticated feeds.
+    MD-05.2 invokes this only in a gated refresh worker, never in local reads.
+    Constructor injection permits offline tests. Not for authenticated feeds.
     """
     def __init__(self, *, timeout=12, opener=None):
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout <= 60:

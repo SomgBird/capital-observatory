@@ -148,7 +148,7 @@ class RefreshCoordinator:
             return row
         return None
 
-    def acquire(self, requests, *, trigger="automatic"):
+    def acquire(self, requests, *, trigger="automatic", prepare=None):
         """Startup/manual share this atomic gate; this performs no I/O to APIs.
 
         Automatic callers check once on application startup, never on a timer.
@@ -214,9 +214,15 @@ class RefreshCoordinator:
                                 "next_auto_due_at=?,last_manual_at=CASE WHEN ?='manual' THEN ? ELSE last_manual_at END WHERE id=1",
                                 (run_id, timestamp(now), timestamp(now + DAY), trigger, timestamp(now)))
             for request, plan, error in plans:
+                saved_plan = asdict(plan) if plan else None
+                if saved_plan is not None and prepare is not None:
+                    try:
+                        saved_plan.update(prepare(plan, now))
+                    except CatalogError as exc:
+                        error = str(exc) if str(exc).startswith("history_") else "history_configuration"
                 key, status = task_key(request), "error" if error else "pending"
                 self.db.execute("INSERT INTO sync_task VALUES (?,?,?,?,?,?,NULL,?,NULL)",
-                                (run_id, key, _json(asdict(request)), _json(asdict(plan)) if plan else None,
+                                (run_id, key, _json(asdict(request)), _json(saved_plan) if saved_plan else None,
                                  status, error, timestamp(now) if error else None))
                 self.db.execute("INSERT INTO sync_dataset_state VALUES (?,?,NULL,NULL,?,NULL,?) "
                                 "ON CONFLICT(task_key) DO UPDATE SET last_attempt_at=excluded.last_attempt_at,"
@@ -331,7 +337,9 @@ class RefreshCoordinator:
             raise SyncError("Очередь требует удержания worker lock")
         if self._queue is not None:
             raise SyncError("Worker должен использовать одну общую очередь")
-        allowed = {key[0] for key, _ in self.groups(token)}
+        # Reserves belong to the same queue even if absent from primary groups.
+        allowed = {candidate["adapter_code"] for _, tasks in self.groups(token)
+                   for task in tasks for candidate in task["plan"]["candidates"]}
         if not set(policies).issubset(allowed):
             raise SyncError("Провайдер отсутствует в обязательном охвате")
         self._queue = RequestQueue(policies, utc_now=self.clock, state_store=_QueueStore(self, token), **kwargs)

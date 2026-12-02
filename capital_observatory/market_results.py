@@ -28,6 +28,7 @@ class DownloadResult:
     failures: tuple[str, ...] = ()
     no_change_reason: str | None = None
     correction_reason: str | None = None
+    history_range: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -117,7 +118,7 @@ class MarketResults:
             text_field(result.no_change_reason, "no_change_reason")
             if values or result.correction_reason:
                 raise MarketDataError("Подтверждение отсутствия новых данных не содержит наблюдений/исправлений")
-        elif not values:
+        elif not values and result.history_range is None:
             raise MarketDataError("Пустой ответ не является успешной проверкой")
         if len(values) > 10000:
             raise MarketDataError("Превышен охват одной записи результата")
@@ -174,6 +175,13 @@ class MarketResults:
             task = db.execute("SELECT * FROM sync_task WHERE run_id=? AND task_key=?", (run["id"], key)).fetchone()
             plan = plan_from_dict(json.loads(task["plan_json"]))
             candidate = self._validate(result, plan, run["started_at"])
+            frozen_history = json.loads(task["plan_json"]).get("history")
+            confirmed = None
+            if frozen_history is not None or result.history_range is not None:
+                from capital_observatory.history import validate_range
+                if frozen_history is None or result.history_range is None or result.no_change_reason:
+                    raise MarketDataError("Нужен сохранённый диапазон и полный результат истории")
+                confirmed = validate_range(result, frozen_history)
             warnings = []
             if result.no_change_reason:
                 previous = self._compatible_receipt(plan, source_id=candidate.source_id)
@@ -190,7 +198,7 @@ class MarketResults:
                     if "quote" in item:
                         self._quote(QuoteValue(**item["quote"]), request, result.checked_at)
                 observations = json.loads(_json(stored))
-                if not observations:
+                if not observations and frozen_history is None:
                     raise MarketDataError("Результат не содержит сохранённых наблюдений")
                 # Compare submitted fields against post-merge fields: retain old
                 # values with their own dates, never silently fill from another API.
@@ -212,14 +220,24 @@ class MarketResults:
                     if any(q["quote"] != incoming[(q["session_date"], q["quote"]["field"])]["quote"] or
                            q["finality"] != incoming[(q["session_date"], q["quote"]["field"])]["finality"] for q in observations):
                         warnings.append("Сохранены прежние дневные значения/подтверждённый close")
-                else:
+                elif result.fx:
                     incoming = {q.rate_date.isoformat(): json.loads(_json(asdict(q))) for q in result.fx}
                     if any(q["fx"] != incoming[q["fx"]["rate_date"]] for q in observations):
                         warnings.append("Сохранены прежние курсы со своими датами/качеством")
+                if frozen_history is not None:
+                    if not observations:
+                        warnings.append("Подтверждённый календарём диапазон без торговых дат; цены не изменены")
+                    if frozen_history["till_date"] < frozen_history["requested_till"]:
+                        warnings.append("Backfill сохранён частично; повторите команду для следующего диапазона")
             # Preserve provenance even when merge was an idempotent no-op.
             db.execute("INSERT INTO market_result VALUES (?,?,?,?,?,?,?,?)",
                        (run["id"], key, candidate.source_id, timestamp(result.checked_at),
                         _json(result.failures), _json(observations), _json(sorted(set(warnings))), result.correction_reason))
+            if frozen_history is not None:
+                db.execute("INSERT INTO history_range VALUES (?,?,?,?,?,?,?,?,?)", (
+                    run["id"], key, candidate.source_id, frozen_history["calendar_version"],
+                    frozen_history["from_date"], frozen_history["till_date"], confirmed,
+                    _json(asdict(candidate.mapping)), candidate.adapter_version))
             receipt.update(run_id=run["id"], changed=changed)
             return "updated" if changed else "unchanged"
 

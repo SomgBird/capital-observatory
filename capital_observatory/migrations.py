@@ -1,6 +1,38 @@
 """Additive schemas for local observations, routing and refresh coordination."""
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 7
+SCHEMA_V7 = (
+    """CREATE TABLE history_calendar_revision (
+        version INTEGER PRIMARY KEY CHECK(version>0), recorded_at TEXT NOT NULL,
+        configuration_json TEXT NOT NULL)""",
+    """CREATE TABLE history_range (
+        run_id TEXT NOT NULL, task_key TEXT NOT NULL, source_id TEXT NOT NULL REFERENCES data_source(id),
+        calendar_version INTEGER NOT NULL REFERENCES history_calendar_revision(version),
+        from_date TEXT NOT NULL, till_date TEXT NOT NULL, confirmed_through TEXT,
+        mapping_json TEXT NOT NULL, adapter_version TEXT NOT NULL,
+        PRIMARY KEY(run_id,task_key),
+        FOREIGN KEY(run_id,task_key) REFERENCES market_result(run_id,task_key))""",
+)
+V7_COLUMNS = {
+    "history_calendar_revision": "version recorded_at configuration_json",
+    "history_range": "run_id task_key source_id calendar_version from_date till_date confirmed_through mapping_json adapter_version",
+}
+SCHEMA_V6 = (
+    """CREATE TABLE refresh_scope_revision (
+        version INTEGER PRIMARY KEY CHECK(version>0), recorded_at TEXT NOT NULL,
+        requests_json TEXT NOT NULL)""",
+    """CREATE TABLE source_access_revision (
+        id INTEGER PRIMARY KEY, source_id TEXT NOT NULL REFERENCES data_source(id),
+        dataset TEXT NOT NULL CHECK(dataset IN ('latest','daily','metadata','payments','fx')),
+        adapter_version TEXT NOT NULL, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+        evidence TEXT NOT NULL, confirmed_by TEXT NOT NULL, recorded_at TEXT NOT NULL,
+        expires_at TEXT)""",
+    "CREATE INDEX source_access_lookup ON source_access_revision(source_id,dataset,id)",
+)
+V6_COLUMNS = {
+    "refresh_scope_revision": "version recorded_at requests_json",
+    "source_access_revision": "id source_id dataset adapter_version enabled evidence confirmed_by recorded_at expires_at",
+}
 QUOTE_FIELDS = ("price", "accrued_interest", "face_value", "yield_pct", "turnover", "lot_size")
 QUOTE_COLUMNS = """
     source_id TEXT NOT NULL REFERENCES data_source(id) ON DELETE RESTRICT,

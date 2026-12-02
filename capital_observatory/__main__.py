@@ -1,7 +1,7 @@
-"""Run the desktop catalogue or its offline command line interface."""
+"""Desktop catalogue and CLI; only explicit refresh/startup can request data."""
 import argparse
 from dataclasses import asdict
-from datetime import datetime
+from datetime import datetime, date, UTC
 import json
 from pathlib import Path
 import sqlite3
@@ -16,16 +16,45 @@ DEFAULT_DB = Path(__file__).resolve().parents[1] / "data/catalog.sqlite3"
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Capital Observatory · общий каталог инструментов (offline)")
+    parser = argparse.ArgumentParser(description="Capital Observatory · каталог и сохранённые рыночные данные")
     parser.add_argument("--db", type=Path, default=DEFAULT_DB)
     commands = parser.add_subparsers(dest="command")
     commands.add_parser("init", help="Создать только схему справочника")
     commands.add_parser("list", help="Прочитать справочник из БД")
     commands.add_parser("market", help="Прочитать latest/daily/FX и источники из БД")
-    migration = commands.add_parser("migrate", help="Обновить v1–v4→v5 с резервной копией")
+    migration = commands.add_parser("migrate", help="Обновить v1–v6→v7 с резервной копией")
     migration.add_argument("--apply", action="store_true", required=True)
     sync_status = commands.add_parser("sync-status", help="Прочитать сохранённое расписание, паузы и охват; без сети")
     sync_status.add_argument("--run", help="ID запуска для подробностей; без токена владения")
+    commands.add_parser("refresh", help="Ручное обновление сохранённого охвата с проверкой прав")
+    commands.add_parser("history-status", help="Календарь и сохранённые диапазоны истории; без сети")
+    for name in ("history-calendar-preview", "history-calendar-apply"):
+        sub = commands.add_parser(name, help="Явный календарь торговых дат/публикации; без сети")
+        sub.add_argument("source", type=Path)
+        if name.endswith("apply"):
+            sub.add_argument("--apply", action="store_true", required=True)
+    backfill = commands.add_parser("history-backfill", help="Загрузить/продолжить выбранный диапазон: до 31 дня за команду")
+    backfill.add_argument("--listing", required=True)
+    backfill.add_argument("--from", dest="from_date", type=date.fromisoformat, required=True)
+    backfill.add_argument("--till", dest="till_date", type=date.fromisoformat, required=True)
+    backfill.add_argument("--unit", required=True)
+    backfill.add_argument("--currency", default="")
+    backfill.add_argument("--recheck", action="store_true", help="Повторно проверить начало диапазона, включая исправления")
+    commands.add_parser("refresh-scope", help="Прочитать явный охват обновления; без сети")
+    for name in ("refresh-scope-preview", "refresh-scope-apply"):
+        sub = commands.add_parser(name, help="Полный охват: JSON base_version и requests; [] отключает обновление")
+        sub.add_argument("source", type=Path)
+        if name.endswith("apply"):
+            sub.add_argument("--apply", action="store_true", required=True)
+    commands.add_parser("source-access", help="Прочитать журнал подтверждений доступа; без сети")
+    access = commands.add_parser("source-access-record", help="Явно подтвердить/отозвать права автоматического получения и локального хранения")
+    access.add_argument("--source", required=True)
+    access.add_argument("--dataset", required=True, choices=("latest", "daily", "metadata", "payments", "fx"))
+    access.add_argument("--decision", required=True, choices=("grant", "revoke"))
+    access.add_argument("--evidence", required=True, help="Основание/ссылка на применимые условия; HTTP 200 не подтверждает права")
+    access.add_argument("--confirmed-by", required=True)
+    access.add_argument("--expires-at", type=datetime.fromisoformat)
+    access.add_argument("--apply", action="store_true", required=True)
     commands.add_parser("sources", help="Прочитать конфигурацию и возможности источников без сети")
     add_source = commands.add_parser("source-add", help="Зарегистрировать реализованный API; доступ остаётся unverified")
     add_source.add_argument("code")
@@ -86,6 +115,58 @@ def main(argv=None):
                 from capital_observatory.sync import RefreshCoordinator
                 coordinator = RefreshCoordinator(catalog)
                 result = coordinator.run(options.run) if options.run else coordinator.status()
+                print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+            elif options.command == "refresh":
+                from capital_observatory.refresh import RefreshExecutor
+                result = RefreshExecutor(catalog).refresh()
+                print(json.dumps(asdict(result), ensure_ascii=False, indent=2))
+                return 0 if result.status == "success" else 1
+            elif options.command == "history-backfill":
+                from capital_observatory.refresh import RefreshExecutor
+                from capital_observatory.source_routing import RouteRequest
+                from capital_observatory.history import HistorySettings
+                request = RouteRequest("listing", options.listing, "daily", options.unit, options.currency, "close")
+                result = RefreshExecutor(catalog).backfill(request, options.from_date, options.till_date,
+                                                         recheck=options.recheck)
+                ranges = HistorySettings(catalog, clock=lambda: datetime.now(UTC)).ranges()
+                print(json.dumps({**asdict(result), "ranges": [r for r in ranges if r["run_id"] == result.run_id]},
+                                 ensure_ascii=False, indent=2))
+                return 0 if result.status == "success" else 1
+            elif options.command in {"history-status", "history-calendar-preview", "history-calendar-apply"}:
+                from capital_observatory.history import HistorySettings, calendar_from_json
+                history = HistorySettings(catalog, clock=lambda: datetime.now(UTC))
+                if options.command == "history-status":
+                    result = {"calendar": history.configuration(), "ranges": history.ranges()}
+                else:
+                    with options.source.open("rb") as stream:
+                        preview = history.preview(calendar_from_json(stream.read(2_000_001)))
+                    result = asdict(preview)
+                    if options.command.endswith("apply"):
+                        version, backup = history.apply(preview)
+                        result.update(saved_version=version, backup=backup)
+                print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+            elif options.command in {"refresh-scope", "refresh-scope-preview", "refresh-scope-apply",
+                                     "source-access", "source-access-record"}:
+                from capital_observatory.refresh import RefreshSettings, scope_from_json
+                settings = RefreshSettings(catalog)
+                if options.command == "refresh-scope":
+                    version, requests = settings.scope()
+                    result = {"base_version": version, "requests": [asdict(r) for r in requests]}
+                elif options.command == "source-access":
+                    result = settings.access_history()
+                elif options.command == "source-access-record":
+                    backup = catalog.backup()
+                    result = {"access_revision": settings.record_access(options.source, options.dataset,
+                        enabled=options.decision == "grant", evidence=options.evidence,
+                        confirmed_by=options.confirmed_by, expires_at=options.expires_at), "backup": backup}
+                else:
+                    with options.source.open("rb") as stream:
+                        version, requests = scope_from_json(stream.read(2_000_001))
+                    preview = settings.preview_scope(requests, base_version=version)
+                    result = asdict(preview)
+                    if options.command == "refresh-scope-apply":
+                        version, backup = settings.apply_scope(preview)
+                        result.update(saved_version=version, backup=backup)
                 print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
             elif options.command == "market-resolve":
                 from capital_observatory.market_results import MarketResults

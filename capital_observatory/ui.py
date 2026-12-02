@@ -1,10 +1,10 @@
-"""Qt catalogue slice. Reads local SQLite; imports only an explicitly chosen file."""
+"""Qt local views with explicit import and gated startup/manual refresh worker."""
 import sqlite3
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QSettings, Qt, QThread, Signal
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QComboBox, QFileDialog, QHBoxLayout,
@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from capital_observatory.catalog import CatalogError
+from capital_observatory.catalog import Catalog, CatalogError
 from capital_observatory.legacy_market import preview_legacy_market, apply_legacy_market
 from capital_observatory.market_data import MarketStore
 
@@ -72,11 +72,38 @@ def make_table(headers):
     return table
 
 
+class RefreshWorker(QThread):
+    outcome = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, path, trigger, factory, parent=None, *, backfill=None):
+        super().__init__(parent)
+        self.path, self.trigger, self.factory = path, trigger, factory
+        self.backfill = backfill
+
+    def run(self):
+        try:
+            with Catalog(self.path) as catalog:
+                executor = self.factory(catalog)
+                if self.backfill is not None:
+                    result = executor.backfill(*self.backfill)
+                else:
+                    result = executor.startup() if self.trigger == "automatic" else executor.refresh()
+                self.outcome.emit(result)
+        except Exception as exc:
+            # No arbitrary transport text, URLs or credentials in UI/logs.
+            self.failed.emit(type(exc).__name__)
+
+
 class CatalogWindow(QMainWindow):
-    def __init__(self, catalog, *, settings=None):
+    def __init__(self, catalog, *, settings=None, refresh_factory=None):
         super().__init__()
         configure_fonts()
         self.catalog, self.preview, self.market_preview = catalog, None, None
+        from capital_observatory.refresh import RefreshExecutor
+        self.refresh_factory = refresh_factory or RefreshExecutor
+        self.refresh_worker = None
+        self._startup_checked = False
         self.settings = settings if settings is not None else QSettings("CapitalObservatory", "Catalog")
         self.setWindowTitle("Capital Observatory · Инструменты и рыночные данные")
         self.resize(1280, 820)
@@ -106,10 +133,19 @@ class CatalogWindow(QMainWindow):
         self.market_import_button.clicked.connect(self.choose_market_file)
         header.addWidget(self.market_import_button)
         layout.addLayout(header)
-        note = QLabel("Общий каталог для всех портфелей · локальная БД · сетевых запросов нет")
+        note = QLabel("Общий каталог для всех портфелей · просмотр из локальной БД")
         note.setObjectName("muted")
         note.setWordWrap(True)
         layout.addWidget(note)
+        refresh_row = QHBoxLayout()
+        self.refresh_button = QPushButton("Обновить рыночные данные")
+        self.refresh_button.setEnabled(catalog.schema_version >= 6)
+        self.refresh_button.clicked.connect(lambda: self.start_refresh("manual"))
+        refresh_row.addWidget(self.refresh_button)
+        self.refresh_status = QLabel("Обновление: только выбранный охват и подтверждённый доступ")
+        self.refresh_status.setWordWrap(True)
+        refresh_row.addWidget(self.refresh_status, 1)
+        layout.addLayout(refresh_row)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Поиск по имени, ISIN, UUID, тикеру или режиму")
         self.search.setAccessibleName("Поиск инструментов")
@@ -145,6 +181,34 @@ class CatalogWindow(QMainWindow):
         self.tabs.addTab(self.result_table, "Происхождение")
         self.tabs.setTabEnabled(self.tabs.indexOf(self.result_table), catalog.schema_version >= 5)
         self.tabs.setTabToolTip(self.tabs.indexOf(self.result_table), "История проверок и источников; требуется схема v5")
+        self.history_panel = QWidget()
+        history_layout = QVBoxLayout(self.history_panel)
+        self.history_info = QLabel("Календарь не настроен. Настройка: history-calendar-preview / history-calendar-apply.")
+        self.history_info.setWordWrap(True)
+        history_layout.addWidget(self.history_info)
+        controls = QHBoxLayout()
+        self.history_listing = QComboBox()
+        self.history_listing.setAccessibleName("Листинг для загрузки истории")
+        self.history_listing.setMinimumContentsLength(12)
+        self.history_listing.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        controls.addWidget(self.history_listing, 1)
+        self.history_from, self.history_till = QLineEdit(), QLineEdit()
+        for widget, label in ((self.history_from, "С даты"), (self.history_till, "По дату")):
+            widget.setPlaceholderText(label + " YYYY-MM-DD")
+            widget.setAccessibleName(label + " истории")
+            widget.setMaximumWidth(150)
+            controls.addWidget(widget)
+        self.backfill_button = QPushButton("Загрузить / продолжить")
+        self.backfill_button.clicked.connect(self.start_backfill)
+        controls.addWidget(self.backfill_button)
+        history_layout.addLayout(controls)
+        self.history_table = make_table(["Листинг", "Источник", "С даты", "По дату", "Подтверждено по", "Календарь", "Проверено"])
+        self.history_table.setAccessibleName("Сохранённые диапазоны дневной истории")
+        for index, width in enumerate((220, 200, 130, 130, 160, 100, 240)):
+            self.history_table.setColumnWidth(index, width)
+        history_layout.addWidget(self.history_table)
+        self.tabs.addTab(self.history_panel, "Загрузка истории")
+        self.tabs.setTabEnabled(self.tabs.indexOf(self.history_panel), catalog.schema_version >= 7)
         layout.addWidget(self.tabs, 2)
         self.preview_status = QLabel("Импорт: выберите исходный файл для предпросмотра. Позиции и деньги не переносятся.")
         self.preview_status.setWordWrap(True)
@@ -165,6 +229,77 @@ class CatalogWindow(QMainWindow):
         layout.addWidget(self.footer)
         self.set_theme(self.theme.currentText())
         self.reload()
+
+    def startup_refresh(self):
+        # Called once by the application entry point, never by reads/show/theme.
+        if not self._startup_checked:
+            self._startup_checked = True
+            self.start_refresh("automatic")
+
+    def start_backfill(self):
+        request = self.history_listing.currentData()
+        try:
+            first, last = date.fromisoformat(self.history_from.text()), date.fromisoformat(self.history_till.text())
+            if request is None or first > last:
+                raise ValueError()
+        except ValueError:
+            self.refresh_status.setText("Выберите daily-листинг и диапазон YYYY-MM-DD: начало не позже конца.")
+            return
+        self.start_refresh("backfill", backfill=(request, first, last))
+
+    def start_refresh(self, trigger, *, backfill=None):
+        if self.catalog.schema_version < 6:
+            self.refresh_status.setText("Для обновления нужна явная миграция до v6 с backup")
+            return
+        if self.refresh_worker is not None:
+            return
+        from capital_observatory.refresh import RefreshSettings, RefreshOutcome
+        if backfill is None and not RefreshSettings(self.catalog).scope()[1]:
+            self.refresh_completed(RefreshOutcome("scope_empty"))
+            return
+        self.refresh_button.setEnabled(False)
+        self.backfill_button.setEnabled(False)
+        self.refresh_status.setText("Обновляется… Сохранённые данные доступны для просмотра.")
+        self.refresh_worker = RefreshWorker(self.catalog.path, trigger, self.refresh_factory, self, backfill=backfill)
+        self.refresh_worker.outcome.connect(self.refresh_completed)
+        self.refresh_worker.failed.connect(self.refresh_failed)
+        self.refresh_worker.finished.connect(self.refresh_finished)
+        self.refresh_worker.start()
+
+    def refresh_completed(self, outcome):
+        labels = {"success": "Успешно", "partial": "Частично; сохранены прежние данные для ошибочных наборов",
+                  "error": "Ошибка; используются сохранённые данные", "scope_empty": "Охват не выбран (refresh-scope)",
+                  "not_due": "24 часа ещё не истекли; следующая проверка при запуске",
+                  "provider_paused": "Источник приостановлен; автоматический повтор в сеансе не назначен",
+                  "manual_interval": "Повтор доступен после минимального интервала",
+                  "existing": "Общий запуск уже выполняется", "startup_already_checked": "Проверка запуска уже выполнена"}
+        text = labels.get(outcome.status or outcome.disposition, outcome.disposition)
+        if outcome.run_id:
+            text += f" · запуск {outcome.run_id}"
+        if outcome.due_at:
+            text += " · допуск с " + local_time(datetime.fromisoformat(outcome.due_at))
+        if self.refresh_worker is not None and self.refresh_worker.trigger == "backfill":
+            text += " · до 31 дня за запуск; продолжение — той же кнопкой. Общая дата обновления не меняется."
+        self.refresh_status.setText(text)
+        self.reload()
+
+    def refresh_failed(self, error):
+        self.refresh_status.setText(f"Обновление прервано ({error}). Сохранённые данные доступны; подробности в sync-status.")
+        self.reload()
+
+    def refresh_finished(self):
+        worker, self.refresh_worker = self.refresh_worker, None
+        if worker is not None:
+            worker.deleteLater()
+        self.refresh_button.setEnabled(True)
+        self.backfill_button.setEnabled(True)
+
+    def closeEvent(self, event):
+        if self.refresh_worker is not None and self.refresh_worker.isRunning():
+            self.refresh_status.setText("Дождитесь окончания текущего обновления перед закрытием.")
+            event.ignore()
+            return
+        super().closeEvent(event)
 
     def set_theme(self, name):
         colors = THEMES.get(name, THEMES["Paper"])
@@ -206,6 +341,26 @@ class CatalogWindow(QMainWindow):
         store = MarketStore(self.catalog)
         sources = {item.id: item.name for item in store.sources()}
         listings = {item.id: f"{item.venue}/{item.board}/{item.symbol}" for item in self.catalog.listings()}
+        if self.catalog.schema_version >= 7:
+            from capital_observatory.history import HistorySettings
+            from capital_observatory.refresh import RefreshSettings
+            history = HistorySettings(self.catalog, clock=lambda: datetime.now(timezone.utc))
+            config = history.configuration()
+            self.history_info.setText(
+                f"Календарь v{config['base_version']} · настроено листингов: {len(config['entries'])}. "
+                "До 31 дня за ручной запуск; повторите тот же диапазон для продолжения. "
+                "Даты — YYYY-MM-DD. Права источника подтверждаются отдельно; настройка календаря — через CLI.")
+            selected = self.history_listing.currentData()
+            self.history_listing.clear()
+            for request in RefreshSettings(self.catalog).scope()[1]:
+                if request.dataset == "daily":
+                    self.history_listing.addItem(listings.get(request.target, request.target), request)
+                    if request == selected:
+                        self.history_listing.setCurrentIndex(self.history_listing.count() - 1)
+            import json
+            fill_table(self.history_table, [(listings.get(json.loads(r["mapping_json"])["target"]),
+                sources.get(r["source_id"]), r["from_date"], r["till_date"], r["confirmed_through"],
+                r["calendar_version"], local_time(datetime.fromisoformat(r["checked_at"]))) for r in history.ranges()])
         if self.catalog.schema_version >= 5:
             from capital_observatory.market_results import MarketResults
             labels = {"updated": "сохранено", "unchanged": "без новых данных", "error": "ошибка",
@@ -242,7 +397,7 @@ class CatalogWindow(QMainWindow):
                 table.item(row, column).setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         imports = store.imports()
         imported = local_time(datetime.fromisoformat(imports[-1]["imported_at"])) if imports else "нет"
-        status = "Сохранённые данные; актуальность не подтверждена" if latest or store.fx_rates() else "Рыночных данных нет"
+        status = "Сохранённые данные; актуальность не подтверждена" if latest or daily_rows or store.fx_rates() else "Рыночных данных нет"
         sync = "Последнее успешное обновление: нет — синхронизация ещё не подключена."
         if self.catalog.schema_version >= 4:
             from capital_observatory.sync import RefreshCoordinator
@@ -252,8 +407,9 @@ class CatalogWindow(QMainWindow):
             def date_label(value):
                 return local_time(datetime.fromisoformat(value)) if value else "нет"
             sync = (f"Последнее успешное обновление: {date_label(state['last_success_at'])}. "
-                    f"Попытка: {date_label(state['last_attempt_at'])}; {labels[state['last_status']]}. "
-                    "Сетевая синхронизация ещё не подключена.")
+                    f"Попытка: {date_label(state['last_attempt_at'])}; {labels[state['last_status']]}. " +
+                    ("Обновление требует выбранного охвата и подтверждения доступа." if self.catalog.schema_version >= 6
+                     else "Сетевая синхронизация ещё не подключена."))
         self.footer.setText(f"{status}. Локальный импорт: {imported}. {sync} Дата получения не является датой цены.")
 
     def choose_market_file(self):
@@ -343,4 +499,5 @@ def run(catalog):
     app = QApplication.instance() or QApplication([])
     window = CatalogWindow(catalog)
     window.show()
+    window.startup_refresh()
     return app.exec()

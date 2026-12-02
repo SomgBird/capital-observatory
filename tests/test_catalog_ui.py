@@ -1,6 +1,8 @@
 import os
 from pathlib import Path
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -67,6 +69,102 @@ class CatalogUiTests(unittest.TestCase):
         self.assertIsNone(self.window.preview)
         self.assertIn("не выполнен", self.window.preview_status.text())
 
+    def test_refresh_worker_owns_connection_and_startup_only_once(self):
+        from tests.test_refresh import RefreshTests
+        case = RefreshTests()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        case.grant()
+        connections, threads = [], []
+        def factory(catalog):
+            connections.append(catalog)
+            threads.append(threading.get_ident())
+            return case.executor(catalog)
+        window = CatalogWindow(case.catalog, settings=self.settings, refresh_factory=factory)
+        self.addCleanup(window.close)
+        window.show()
+        window.startup_refresh()
+        window.start_refresh("manual")  # Must join the current local worker.
+        deadline = time.monotonic() + 5
+        while window.refresh_worker is not None and time.monotonic() < deadline:
+            self.app.processEvents()
+            time.sleep(0.005)
+        self.assertIsNone(window.refresh_worker)
+        self.assertEqual(len(case.a_loader.calls), 1)
+        self.assertIsNot(connections[0], case.catalog)
+        self.assertNotEqual(threads[0], threading.get_ident())
+        self.assertIn("Успешно", window.refresh_status.text())
+        self.assertTrue(window.refresh_button.isEnabled())
+        case.clock.advance(48 * 3600)
+        for theme in ("Paper", "Graphite"):
+            window.theme.setCurrentText(theme)
+            window.reload()
+            window.hide(); window.show()
+            window.startup_refresh()
+            self.app.processEvents()
+        self.assertEqual(len(case.a_loader.calls), 1)
+        window.refresh_button.click()
+        deadline = time.monotonic() + 5
+        while window.refresh_worker is not None and time.monotonic() < deadline:
+            self.app.processEvents()
+            time.sleep(0.005)
+        self.assertIsNone(window.refresh_worker)
+        self.assertEqual(len(case.a_loader.calls), 2)
+
+    def test_history_backfill_worker_and_offline_checkpoint_view(self):
+        from tests.test_history import HistoryTests
+        case = HistoryTests()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        window = CatalogWindow(case.catalog, settings=self.settings, refresh_factory=case.executor)
+        self.addCleanup(window.close)
+        window.tabs.setCurrentWidget(window.history_panel)
+        window.show()
+        window.backfill_button.click()
+        self.assertIn("YYYY-MM-DD", window.refresh_status.text())
+        self.assertEqual(case.calls, [])
+        window.history_from.setText("2026-11-25")
+        window.history_till.setText("2026-12-02")
+        window.backfill_button.click()
+        deadline = time.monotonic() + 5
+        while window.refresh_worker is not None and time.monotonic() < deadline:
+            self.app.processEvents()
+            time.sleep(0.005)
+        self.assertIsNone(window.refresh_worker)
+        self.assertTrue(window.backfill_button.isEnabled())
+        self.assertEqual(window.history_table.rowCount(), 1)
+        self.assertEqual(window.daily_table.rowCount(), 8)
+        self.assertEqual(window.history_table.item(0, 4).text(), "2026-12-02")
+        self.assertIn("Общая дата", window.refresh_status.text())
+        before, calls = case.path.read_bytes(), len(case.calls)
+        for theme in ("Paper", "Graphite"):
+            window.theme.setCurrentText(theme)
+            window.resize(720, 820)
+            window.reload()
+            self.app.processEvents()
+            self.assertEqual(window.width(), 720)
+        self.assertEqual(case.path.read_bytes(), before)
+        self.assertEqual(len(case.calls), calls)
+
+    def test_refresh_without_access_shows_error_and_keeps_local_view(self):
+        from tests.test_refresh import RefreshTests
+        case = RefreshTests()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        window = CatalogWindow(case.catalog, settings=self.settings, refresh_factory=case.executor)
+        self.addCleanup(window.close)
+        window.startup_refresh()
+        deadline = time.monotonic() + 5
+        while window.refresh_worker is not None and time.monotonic() < deadline:
+            self.app.processEvents()
+            time.sleep(0.005)
+        self.assertIsNone(window.refresh_worker)
+        self.assertIn("Ошибка", window.refresh_status.text())
+        self.assertEqual(case.a_loader.calls, [])
+        self.assertEqual(window.table.rowCount(), 2)
+        self.assertTrue(window.refresh_button.isEnabled())
+        self.assertIn("нет", window.footer.text())
+
     def test_result_provenance_fallback_and_error_read_without_writes(self):
         from tests import test_market_results as result_tests
         case = result_tests.MarketResultTests()
@@ -102,7 +200,7 @@ class CatalogUiTests(unittest.TestCase):
         self.assertIn("01.12.2026 13:00:00 МСК", self.window.footer.text())
         self.assertIn("02.12.2026 14:00:00 МСК", self.window.footer.text())
         self.assertIn("частично", self.window.footer.text())
-        self.assertIn("синхронизация ещё не подключена", self.window.footer.text())
+        self.assertIn("подтверждения доступа", self.window.footer.text())
         self.assertEqual(self.catalog.path.read_bytes(), before)
 
     def test_stale_preview_does_not_import(self):
@@ -133,7 +231,7 @@ class CatalogUiTests(unittest.TestCase):
         self.assertGreater(self.window.market_table.rowCount(), 0)
         self.assertEqual(self.window.daily_table.rowCount(), 0)
         self.assertEqual(self.window.fx_table.rowCount(), 2)
-        self.assertIn("синхронизация ещё не подключена", self.window.footer.text())
+        self.assertIn("подтверждения доступа", self.window.footer.text())
         for row in range(self.window.market_table.rowCount()):
             self.assertEqual(self.window.market_table.item(row, 5).text(), "неизвестно")
         self.window.load_market_preview(self.root / "missing.json")

@@ -346,11 +346,11 @@ class MarketResultTests(unittest.TestCase):
             baseline = {t: list(old.db.execute(f'SELECT * FROM "{t}"')) for t in tables}
             with patch("capital_observatory.catalog.SCHEMA_V5", (*SCHEMA_V5, "INVALID DDL")):
                 with self.assertRaises(sqlite3.Error):
-                    old.migrate()
+                    old.migrate(target_version=5)
             self.assertEqual(old.schema_version, 4)
-            backup = old.migrate()
+            backup = old.migrate(target_version=5)
             self.assertEqual(old.schema_version, 5)
-            self.assertIsNone(old.migrate())
+            self.assertIsNone(old.migrate(target_version=5))
             self.assertEqual(old.db.execute("SELECT COUNT(*) FROM market_result").fetchone()[0], 0)
             for table in tables:
                 actual = list(old.db.execute(f'SELECT * FROM "{table}"'))
