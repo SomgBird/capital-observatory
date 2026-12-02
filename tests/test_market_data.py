@@ -43,11 +43,11 @@ class MigrationTests(unittest.TestCase):
                 original = catalog._version()
                 with self.assertRaises(MarketDataError):
                     MarketStore(catalog)
-                backup = catalog.migrate()
+                backup = catalog.migrate(target_version=2)
                 self.assertEqual(catalog.schema_version, 2)
                 self.assertEqual(catalog._version(), original)
                 self.assertEqual(catalog.listings(), (listing,))
-                self.assertIsNone(catalog.migrate())
+                self.assertIsNone(catalog.migrate(target_version=2))
                 self.assertEqual(len(catalog.db.execute("SELECT * FROM schema_migration").fetchall()), 1)
                 restored = Path(tmp) / "restored.sqlite3"
                 shutil.copyfile(backup, restored)
@@ -64,11 +64,11 @@ class MigrationTests(unittest.TestCase):
                 instrument = catalog.add_instrument("A")
                 with patch("capital_observatory.catalog.SCHEMA_V2", SCHEMA_V2[:2] + ("INVALID SQL",)):
                     with self.assertRaises(sqlite3.Error):
-                        catalog.migrate()
+                        catalog.migrate(target_version=2)
                 self.assertEqual(catalog.schema_version, 1)
                 self.assertEqual(catalog.instruments(), (instrument,))
                 self.assertFalse(catalog.db.execute("SELECT name FROM sqlite_master WHERE name='data_source'").fetchall())
-                catalog.migrate()
+                catalog.migrate(target_version=2)
                 self.assertEqual(catalog.schema_version, 2)
 
     def test_concurrent_write_after_backup_requires_retry(self):
@@ -84,10 +84,10 @@ class MigrationTests(unittest.TestCase):
                     return copied
                 with patch.object(catalog, "backup", side_effect=backup_then_write):
                     with self.assertRaisesRegex(CatalogError, "после резервной копии"):
-                        catalog.migrate()
+                        catalog.migrate(target_version=2)
                 self.assertEqual(catalog.schema_version, 1)
                 self.assertEqual(len(catalog.instruments()), 1)
-                catalog.migrate()
+                catalog.migrate(target_version=2)
                 self.assertEqual(catalog.schema_version, 2)
 
 

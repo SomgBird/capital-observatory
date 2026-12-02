@@ -1,6 +1,6 @@
-"""Additive schema v2: local market observations, not a network coordinator."""
+"""Additive schemas v2/v3: local observations and source routing, no coordinator."""
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 QUOTE_FIELDS = ("price", "accrued_interest", "face_value", "yield_pct", "turnover", "lot_size")
 QUOTE_COLUMNS = """
     source_id TEXT NOT NULL REFERENCES data_source(id) ON DELETE RESTRICT,
@@ -67,4 +67,42 @@ V2_COLUMNS = {
     "fx_rate": "source_id base_currency quote_currency rate_date rate retrieved_at recorded_at quality revision correction_reason",
     "market_import": "id source_id source_sha256 imported_at status warnings_json",
     "market_quote_correction": "id source_id listing_id field previous_json replacement_json reason recorded_at",
+}
+
+# Whole configuration snapshots are append-only; every route keeps its revision.
+SCHEMA_V3 = (
+    """CREATE TABLE source_config_revision (
+        version INTEGER PRIMARY KEY CHECK(version>0), recorded_at TEXT NOT NULL)""",
+    """CREATE TABLE source_mapping (
+        version INTEGER NOT NULL REFERENCES source_config_revision(version),
+        source_id TEXT NOT NULL REFERENCES data_source(id),
+        dataset TEXT NOT NULL CHECK(dataset IN ('latest','daily','metadata','payments','fx')),
+        scope TEXT NOT NULL CHECK(scope IN ('listing','instrument','fx')),
+        target TEXT NOT NULL, external_id TEXT NOT NULL,
+        venue TEXT NOT NULL, board TEXT NOT NULL, market TEXT NOT NULL,
+        unit TEXT NOT NULL, currency TEXT NOT NULL, semantics TEXT NOT NULL,
+        PRIMARY KEY(version,source_id,dataset,scope,target),
+        UNIQUE(version,source_id,dataset,external_id,venue,board,market))""",
+    """CREATE TABLE source_policy (
+        version INTEGER NOT NULL REFERENCES source_config_revision(version),
+        scope TEXT NOT NULL CHECK(scope IN ('listing','instrument','kind','fx')),
+        target TEXT NOT NULL,
+        dataset TEXT NOT NULL CHECK(dataset IN ('latest','daily','metadata','payments','fx')),
+        enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+        fallback_on TEXT NOT NULL CHECK(fallback_on IN ('never','temporary_unavailable')),
+        PRIMARY KEY(version,scope,target,dataset))""",
+    """CREATE TABLE source_policy_member (
+        version INTEGER NOT NULL, scope TEXT NOT NULL, target TEXT NOT NULL, dataset TEXT NOT NULL,
+        priority INTEGER NOT NULL CHECK(priority>=0),
+        source_id TEXT NOT NULL REFERENCES data_source(id),
+        PRIMARY KEY(version,scope,target,dataset,priority),
+        UNIQUE(version,scope,target,dataset,source_id),
+        FOREIGN KEY(version,scope,target,dataset)
+            REFERENCES source_policy(version,scope,target,dataset))""",
+)
+V3_COLUMNS = {
+    "source_config_revision": "version recorded_at",
+    "source_mapping": "version source_id dataset scope target external_id venue board market unit currency semantics",
+    "source_policy": "version scope target dataset enabled fallback_on",
+    "source_policy_member": "version scope target dataset priority source_id",
 }

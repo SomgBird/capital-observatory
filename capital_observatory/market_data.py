@@ -132,7 +132,7 @@ QUOTE_KEYS = ("listing_id", "field", "value", "unit", "currency", "observed_at",
 
 class MarketStore:
     def __init__(self, catalog, *, clock=None):
-        if catalog.schema_version != 2:
+        if catalog.schema_version < 2:
             raise MarketDataError("Рыночное хранилище требует миграцию v1→v2")
         self.catalog, self.db = catalog, catalog.db
         self.clock = clock or (lambda: datetime.now(UTC))

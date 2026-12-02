@@ -13,7 +13,7 @@ import re
 import sqlite3
 from uuid import UUID, uuid4
 
-from capital_observatory.migrations import SCHEMA_V2, SCHEMA_VERSION, V1_COLUMNS, V2_COLUMNS
+from capital_observatory.migrations import SCHEMA_V2, SCHEMA_V3, SCHEMA_VERSION, V1_COLUMNS, V2_COLUMNS, V3_COLUMNS
 
 
 class CatalogError(ValueError):
@@ -161,7 +161,8 @@ class Catalog:
                         for statement in SCHEMA:
                             self.db.execute(statement)
                         self._apply_market_schema()
-            elif version not in (1, SCHEMA_VERSION):
+                        self._apply_source_schema()
+            elif version not in (1, 2, SCHEMA_VERSION):
                 raise CatalogError(f"Неподдерживаемая версия схемы: {version}")
             self._check_schema()
         except Exception:
@@ -182,11 +183,13 @@ class Catalog:
         return self.db.execute("PRAGMA user_version").fetchone()[0]
 
     def _check_schema(self):
-        if self.schema_version not in (1, SCHEMA_VERSION):
+        if self.schema_version not in (1, 2, SCHEMA_VERSION):
             raise CatalogError("Неподдерживаемая версия схемы")
         columns = dict(V1_COLUMNS)
-        if self.schema_version == SCHEMA_VERSION:
+        if self.schema_version >= 2:
             columns.update(V2_COLUMNS)
+        if self.schema_version >= 3:
+            columns.update(V3_COLUMNS)
         for table, expected in columns.items():
             actual = [row[1] for row in self.db.execute(f"PRAGMA table_info({table})")]
             if actual != expected.split():
@@ -199,23 +202,37 @@ class Catalog:
                         ("local market storage", datetime.now(UTC).isoformat(timespec="microseconds")))
         self.db.execute("PRAGMA user_version = 2")
 
-    def migrate(self):
-        """Explicit additive v1→v2 upgrade with a restorable pre-upgrade backup."""
-        if self.schema_version == SCHEMA_VERSION:
-            return None
-        if self.schema_version != 1:
+    def _apply_source_schema(self):
+        for statement in SCHEMA_V3:
+            self.db.execute(statement)
+        self.db.execute("INSERT INTO schema_migration VALUES (3, ?, ?)",
+                        ("versioned source routing", datetime.now(UTC).isoformat(timespec="microseconds")))
+        self.db.execute("PRAGMA user_version = 3")
+
+    def _database_version(self):
+        # Includes observations/configuration, not only catalogue rows.
+        return (self.schema_version, hashlib.sha256("\n".join(self.db.iterdump()).encode("utf-8")).hexdigest())
+
+    def migrate(self, *, target_version=SCHEMA_VERSION):
+        """Explicit additive upgrade with backup; never silently upgrade on open."""
+        if target_version not in (2, 3) or target_version < self.schema_version:
             raise CatalogError("Неподдерживаемая версия для миграции")
+        if self.schema_version == target_version:
+            return None
         self._check_schema()
         backup = self.backup()
         with Catalog(backup) as prior:
-            backed_up_catalog = prior._version()
+            backed_up_catalog = prior._database_version()
         with self.transaction():
             # Another process may have completed the migration while we backed up.
-            if self.schema_version == 1:
+            if self.schema_version < target_version:
                 self._check_schema()
-                if self._version() != backed_up_catalog:
+                if self._database_version() != backed_up_catalog:
                     raise CatalogError("Каталог изменился после резервной копии; повторите миграцию")
-                self._apply_market_schema()
+                if self.schema_version == 1:
+                    self._apply_market_schema()
+                if target_version == 3:
+                    self._apply_source_schema()
             self._check_schema()
         return backup
 

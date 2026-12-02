@@ -191,8 +191,8 @@ class CatalogWindow(QMainWindow):
         self.reload_market()
 
     def reload_market(self):
-        self.market_import_button.setEnabled(self.catalog.schema_version == 2)
-        if self.catalog.schema_version != 2:
+        self.market_import_button.setEnabled(self.catalog.schema_version >= 2)
+        if self.catalog.schema_version < 2:
             self.footer.setText("Схема v1: рыночное хранилище требует команды migrate --apply. Данные справочника доступны.")
             return
         store = MarketStore(self.catalog)

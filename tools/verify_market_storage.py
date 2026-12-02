@@ -38,7 +38,7 @@ def main():
                     source.db.backup(destination)
         with Catalog(path) as catalog:
             identity = catalog._version()
-            catalog.migrate()
+            catalog.migrate(target_version=2)
             if catalog._version() != identity:
                 raise RuntimeError("Migration changed catalogue identities")
             preview = preview_legacy_market(catalog, copied)

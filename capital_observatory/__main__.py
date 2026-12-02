@@ -22,8 +22,26 @@ def main(argv=None):
     commands.add_parser("init", help="Создать только схему справочника")
     commands.add_parser("list", help="Прочитать справочник из БД")
     commands.add_parser("market", help="Прочитать latest/daily/FX и источники из БД")
-    migration = commands.add_parser("migrate", help="Обновить v1→v2 с резервной копией")
+    migration = commands.add_parser("migrate", help="Обновить v1/v2→v3 с резервной копией")
     migration.add_argument("--apply", action="store_true", required=True)
+    commands.add_parser("sources", help="Прочитать конфигурацию и возможности источников без сети")
+    add_source = commands.add_parser("source-add", help="Зарегистрировать реализованный API; доступ остаётся unverified")
+    add_source.add_argument("code")
+    add_source.add_argument("name")
+    add_source.add_argument("--apply", action="store_true", required=True)
+    for name in ("sources-preview", "sources-apply"):
+        sub = commands.add_parser(name, help="Проверить полную конфигурацию источников; без сети")
+        sub.add_argument("source", type=Path)
+        if name == "sources-apply":
+            sub.add_argument("--apply", action="store_true", required=True)
+    route = commands.add_parser("source-resolve", help="Показать offline план выбора источника")
+    route.add_argument("--scope", choices=("listing", "instrument", "fx"), required=True)
+    route.add_argument("--target", required=True)
+    route.add_argument("--dataset", choices=("latest", "daily", "metadata", "payments", "fx"), required=True)
+    route.add_argument("--unit", required=True)
+    route.add_argument("--currency", default="")
+    route.add_argument("--semantics", required=True)
+    route.add_argument("--version", type=int)
     moex = commands.add_parser("moex-preview", help="Проверить сохранённый JSON MOEX без сети и записи в БД")
     moex.add_argument("source", type=Path)
     moex.add_argument("--listing", required=True, help="UUID существующего листинга MOEX")
@@ -52,6 +70,30 @@ def main(argv=None):
                 print(json.dumps({"instruments": [asdict(i) for i in catalog.instruments()],
                                   "listings": [asdict(i) for i in catalog.listings()]},
                                  ensure_ascii=False, indent=2, default=str))
+            elif options.command in {"sources", "source-add", "sources-preview", "sources-apply", "source-resolve"}:
+                from capital_observatory.source_routing import SourceRouter, RouteRequest, configuration_from_json
+                router = SourceRouter(catalog)
+                if options.command == "sources":
+                    result = {"configuration": asdict(router.configuration()),
+                              "adapters": [asdict(a) for a in router.registry.contracts()],
+                              "sources": [asdict(s) for s in MarketStore(catalog).sources()]}
+                elif options.command == "source-add":
+                    router.registry.get(options.code)
+                    backup = catalog.backup()
+                    result = {"source": asdict(MarketStore(catalog).add_source(
+                        options.code, options.name, kind="provider", access_status="unverified")), "backup": backup}
+                elif options.command == "source-resolve":
+                    result = asdict(router.resolve(RouteRequest(options.scope, options.target, options.dataset,
+                                    options.unit, options.currency, options.semantics), version=options.version))
+                else:
+                    with options.source.open("rb") as stream:
+                        configuration = configuration_from_json(stream.read(2_000_001))
+                    preview = router.preview(configuration)
+                    result = asdict(preview)
+                    if options.command == "sources-apply":
+                        version, backup = router.apply(preview)
+                        result.update({"saved_version": version, "backup": backup})
+                print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
             elif options.command == "market":
                 store = MarketStore(catalog)
                 print(json.dumps({"sources": [asdict(item) for item in store.sources()],

@@ -1,6 +1,6 @@
 # Реализованная модель данных
 
-На 29.11.2026 реализованы MD-01 и локальное хранилище MD-02 (схема v2). Все перечисленные таблицы общие и не имеют `portfolio_id`.
+На 02.12.2026 реализованы MD-01, локальное хранилище MD-02 и базовая конфигурация MD-09 (схема v3). Все перечисленные таблицы общие и не имеют `portfolio_id`.
 
 | Таблица | Ключи и содержимое |
 |---|---|
@@ -10,7 +10,7 @@
 
 `instrument` 1:N `trading_listing` и 1:N `external_identifier`. FK включены на каждом соединении. Имена и типы валидируются application API. ISIN дополнительно проверяется по контрольной цифре. Лоты хранятся в TEXT, возвращаются Decimal; финансовых SQL-агрегаций нет. Отсутствие значения — SQL NULL, неизвестный тип/статус — явный `unknown`.
 
-MD-01 v1 остаётся поддерживаемым для чтения каталога; рыночные use cases требуют v2. Новая пустая БД инициализируется сразу v2 в одной транзакции. Существующая v1 обновляется только явно через `migrate --apply`, с backup и проверкой неизменности после копирования; UUID сохраняются. Неизвестные версии/структуры и чужие непустые БД отвергаются. Код baseline v1 находится в `capital_observatory/catalog.py`, добавочная миграция v2 — в `capital_observatory/migrations.py`; версия фиксируется через `user_version` и журнал применений.
+MD-01 v1 остаётся поддерживаемым для чтения каталога; рыночные use cases требуют v2. Новая пустая БД инициализируется сразу v3 в одной транзакции. Существующие v1/v2 обновляются до v3 только явно через `migrate --apply`, с backup и проверкой неизменности после копирования; UUID сохраняются. Неизвестные версии/структуры и чужие непустые БД отвергаются. Код baseline v1 находится в `capital_observatory/catalog.py`, добавочная миграция v2 — в `capital_observatory/migrations.py`; версия фиксируется через `user_version` и журнал применений.
 
 Импорт — добавление справочника и соответствий, без скрытого редактирования имеющихся фактов. Исправления и историчность меняющихся рыночных метаданных требуют отдельного use case; до него конфликтующий лот/валюта/ISIN блокирует импорт всей партии. `source_sha256` не является ключом идемпотентности: им служит стабильное соответствие namespace/value. При переименовании тикера нужен явный алиас или достоверный ISIN.
 
@@ -34,3 +34,14 @@ Daily и FX читаются с максимальной revision на свой 
 
 Подробности идентичности, ограничений и переноса: [ADR 0004](adr/0004-catalog-identity-and-import.md).
 Рыночные ключи, исправления и ограничения: [ADR 0005](adr/0005-local-market-storage.md).
+
+## Конфигурация источников MD-09 (v3)
+
+| Таблица | Ключи и содержимое |
+|---|---|
+| `source_config_revision` | PK version > 0; recorded_at UTC; полный снимок конфигурации |
+| `source_mapping` | PK version/source_id/dataset/scope/target; FK version и source_id; external_id, venue, board, market, unit, currency, semantics; UNIQUE version/source_id/dataset/external_id/venue/board/market |
+| `source_policy` | PK version/scope/target/dataset; FK version; enabled, fallback_on |
+| `source_policy_member` | PK version/scope/target/dataset/priority; FK политики и source_id; UNIQUE политика/source_id; priority=0 основной, далее резервы |
+
+Datasets: latest/daily/metadata/payments/fx. Mapping scope: listing/instrument/fx; policy дополнительно допускает kind. Полиморфный target проверяется по каталогу application API, SQL FK для target нет. Новые версии создаются целиком одной транзакцией; предыдущие API не меняет. Миграция не создаёт назначений/источников и сохраняет старые UUID/наблюдения. Наборы, не реализованные адаптером, отклоняются; наличие поля dataset не создаёт загрузчик. Правила, миграция и ограничения — [ADR 0009](adr/0009-versioned-source-routing.md), команды и формат — [SOURCE_ROUTING](SOURCE_ROUTING.md).
