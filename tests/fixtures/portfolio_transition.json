@@ -1,0 +1,12 @@
+{
+  "groups": [{"name": "Акции", "target": 100}],
+  "assets": [
+    {"ticker": "AAA", "group": "Акции", "lots": 2, "target": 50},
+    {"ticker": "BBB", "group": "Акции", "lots": 1, "target": 50}
+  ],
+  "quotes": {
+    "AAA": {"price": 10, "lot": 10, "currency": "SUR"},
+    "BBB": {"price": 50, "lot": 1, "currency": "RUB"}
+  },
+  "deposit": 1000
+}

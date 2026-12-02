@@ -19,6 +19,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Capital Observatory · каталог и сохранённые рыночные данные")
     parser.add_argument("--db", type=Path, default=DEFAULT_DB)
     commands = parser.add_subparsers(dest="command")
+    legacy = commands.add_parser("legacy-preview", help="Проверить прежний JSON/XLSX без записи позиций и обращения к БД/сети")
+    legacy.add_argument("source", type=Path)
     commands.add_parser("data-status", help="Состояние, охват и источники из БД; без сети")
     commands.add_parser("init", help="Создать только схему справочника")
     commands.add_parser("list", help="Прочитать справочник из БД")
@@ -99,6 +101,22 @@ def main(argv=None):
                              help="Записать справочник после вывода preview; сохранить backup БД")
     options = parser.parse_args(argv)
     try:
+        if options.command == "legacy-preview":
+            from capital_observatory.legacy import storage
+            from zipfile import BadZipFile
+            from xml.etree.ElementTree import ParseError
+            try:
+                snapshot = (storage.import_book(options.source) if options.source.suffix.lower() == ".xlsx"
+                            else storage.load(options.source))
+            except (ValueError, ArithmeticError, BadZipFile, ParseError, KeyError) as exc:
+                raise CatalogError(f"Некорректный legacy-файл: {exc}") from exc
+            print(json.dumps({"mode": "read_only_transition", "groups": len(snapshot["groups"]),
+                              "assets": len(snapshot["assets"]), "quotes": len(snapshot["quotes"]),
+                              "planning_budget_present": "deposit" in snapshot,
+                              "warnings": ["Позиции не проведены в журнал; счета, дата учёта и себестоимость не подтверждены.",
+                                           "Котировки legacy не подтверждают единицы и рыночные даты; оценка не выполнялась.",
+                                           "deposit — параметр плана, не денежный остаток."]}, ensure_ascii=False, indent=2))
+            return 0
         with Catalog(options.db, create=options.command in (None, "init")) as catalog:
             if options.command is None:
                 from capital_observatory.ui import run
